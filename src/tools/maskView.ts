@@ -5,6 +5,9 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { buildDoomMask, clearanceReport, bakeNormalMap } from '../doomMask';
 import { makeIronTextures } from '../textures';
 import canon from '../data/canonical.json';
+import { buildHood, clothMaterials } from '../hood';
+import { buildArmor, buildNeckMail } from '../armor';
+import { makeClothTextures } from '../textures';
 
 const qs = new URLSearchParams(location.search);
 const W = 1200, Hh = 560;
@@ -32,12 +35,30 @@ const mask = buildDoomMask(makeIronTextures(), Promise.resolve().then(() => { co
 scene.add(mask);
 console.log('clearance', JSON.stringify(clearanceReport()));
 
-const views: [number, number][] = [[0, 0], [38, 8], [82, 4]]; // yaw, pitch (degrees)
-const target = new THREE.Vector3(0, -0.6, 1);
+// ?armor=1: the whole costume (hood, neck mail, shoulders) on the head-based shoulder estimate.
+const full = qs.get('armor') === '1';
+if (full) {
+  const weave = makeClothTextures().normal;
+  if (qs.get('hood') !== '0') scene.add(buildHood(weave).group);
+  scene.add(buildNeckMail());
+  const torso = new THREE.Group();
+  torso.position.set(0, -20, -5);
+  const armor = buildArmor(clothMaterials(weave));
+  // ?hide=Cowl,CapeletInner,... hides parts by name (debugging).
+  for (const n of (qs.get('hide') ?? '').split(',')) { const o = armor.getObjectByName(n); if (o) o.visible = false; }
+  torso.add(armor);
+  scene.add(torso);
+  // A plain mannequin torso so the costume can be judged against a body.
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 40, 32), new THREE.MeshStandardMaterial({ color: 0x2a3550, roughness: 0.8 }));
+  body.scale.set(17, 1, 10.5); body.position.set(0, -42, -6);
+  scene.add(body);
+}
+const views: [number, number][] = full ? [[0, 6], [40, 12], [90, 4]] : [[0, 0], [38, 8], [82, 4]];
+const target = full ? new THREE.Vector3(0, -12, 0) : new THREE.Vector3(0, -0.6, 1);
 function draw() {
   views.forEach(([yaw, pitch], k) => {
     const cam = new THREE.PerspectiveCamera(24, (W / 3) / Hh, 1, 500);
-    const r = 62, y = THREE.MathUtils.degToRad(yaw), p = THREE.MathUtils.degToRad(pitch);
+    const r = full ? 135 : 62, y = THREE.MathUtils.degToRad(yaw), p = THREE.MathUtils.degToRad(pitch);
     cam.position.set(target.x + r * Math.sin(y) * Math.cos(p), target.y + r * Math.sin(p), target.z + r * Math.cos(y) * Math.cos(p));
     cam.lookAt(target);
     renderer.setViewport((k * W) / 3, 0, W / 3, Hh);

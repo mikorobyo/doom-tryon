@@ -22,6 +22,8 @@ Phones need HTTPS for the camera. Pushing to `main` deploys to GitHub Pages via 
 | File | Role |
 |---|---|
 | `src/tracker.ts` | MediaPipe FaceLandmarker (GPU, CPU fallback) with the face transformation matrix enabled, plus the hair (0.8 MB) and person (0.25 MB) segmenters |
+| `src/torso.ts` | Shoulder tracking: MediaPipe pose (lite, loaded in the background) gives the two shoulder points, lifted to 3D at the neck's depth from the face tracker, with the front/back turn from the pose model's 3D. Smoothed, and blended to a neck-hung estimate whenever the shoulders aren't reliably visible |
+| `src/armor.ts` | The shoulder costume in that torso frame: capelet, thick cowl around the neck, segmented domed pauldrons, embossed medallions (star, emblem) joined by a chain, chainmail at the neck, and depth-only torso and arm stand-ins |
 | `src/hairfix.ts` | Hides hair poking out of the hood: segmentation on a shrunken frame, a mipmapped background-only fill (normalised convolution), and a camera shader that swaps hair for it above the shoulders. The hair mask is motion-compensated with the head pose, and the face itself is never painted over |
 | `src/main.ts` | Camera, cover-cropped video background, 3D camera matched to the tracker (63° vertical FOV + view offset), tracking loop, light estimation, UI |
 | `src/filter.ts` | One Euro filters for position, rotation and scale: smooth at rest, low lag in motion |
@@ -36,7 +38,7 @@ Phones need HTTPS for the camera. Pushing to `main` deploys to GitHub Pages via 
 | `scripts/check-glb.mjs` | `npm run check:glb <file>`: checks a model against the phone budget |
 | `public/` | Tracker model and WASM, bundled so no CDN is needed |
 
-Dev tools: `/tools/mask-view.html` renders the mask from three angles (add `?face=0` to hide the face), `/tools/export-mask.html` exports it as a GLB, and `npm run check:clearance` maps where the design had to be pushed off the face.
+Dev tools: `/tools/mask-view.html` renders the mask from three angles (add `?face=0` to hide the face, `?armor=1` for the whole costume), `/tools/export-mask.html` exports it as a GLB, and `npm run check:clearance` maps where the design had to be pushed off the face.
 
 Tap **Stats** for fps, tracking time and an alignment self-check (pixel error between the mask pose and detected landmarks).
 
@@ -46,6 +48,6 @@ Tap **Stats** for fps, tracking time and an alignment self-check (pixel error be
 - [x] Phase 1 (code): room reflections, skin shading, eye glow, GLB loading, art starter kit
 - [ ] Phase 1 (art): the real mask model, following [art/README.md](art/README.md)
 - [x] Phase 2: hood cloth motion (spring-driven drape), hair hiding (hair + person segmentation)
-- [ ] Phase 3: shoulders (pose tracking at ~15 fps): pauldrons, gorget, cloak collar
+- [x] Phase 3: shoulders (pose tracking): capelet, cowl, pauldrons, medallions and chain, neck mail
 - [ ] Phase 4: realism pass (grain matching), photo and video capture, voice
 - [ ] Phase 5: device testing and adaptive quality

@@ -34,8 +34,9 @@ function surfacePoint(phi: number, u: number, out: THREE.Vector3) {
   // Drape: stretch the lower part down toward the shoulders and flare it out.
   if (out.y < DRAPE_Y) {
     const t = DRAPE_Y - out.y;
-    const flare = 1 + t * 0.1;
-    out.y = DRAPE_Y - t * 2.6;
+    // Ends at the neck: the cowl (armor.ts) rolls over the hem.
+    const flare = 1 + t * 0.07;
+    out.y = DRAPE_Y - t * 1.9;
     out.x *= flare;
     out.z = C.z + (out.z - C.z) * flare;
   }
@@ -171,15 +172,9 @@ export function buildHood(weave: THREE.Texture) {
     geo.computeVertexNormals();
   }
 
-  const outer = withBodyBlend(new THREE.MeshPhysicalMaterial({
-    color: 0x163413, roughness: 0.9, metalness: 0,
-    sheen: 1, sheenColor: new THREE.Color(0x4f7a42), sheenRoughness: 0.55,
-    normalMap: weave, normalScale: new THREE.Vector2(0.5, 0.5),
-  }), blend);
-  const inner = withBodyBlend(new THREE.MeshStandardMaterial({
-    color: 0x0c1a0a, roughness: 1, metalness: 0, side: THREE.BackSide,
-    normalMap: weave, normalScale: new THREE.Vector2(0.4, 0.4),
-  }), blend);
+  const mats = clothMaterials(weave);
+  const outer = withBodyBlend(mats.cloth, blend);
+  const inner = withBodyBlend(mats.clothInner, blend);
 
   const group = new THREE.Group();
   group.name = 'hood';
@@ -197,6 +192,21 @@ export function buildHood(weave: THREE.Texture) {
   group.add(new THREE.Mesh(rimGeo, outer));
 
   return { group, blend, sway: new ClothSway(blend.uSway) };
+}
+
+/** Doom's heavy green wool: outside (with sheen) and the darker inside. Fresh instances each call. */
+export function clothMaterials(weave: THREE.Texture) {
+  return {
+    cloth: new THREE.MeshPhysicalMaterial({
+      name: 'wool', color: 0x163413, roughness: 0.9, metalness: 0,
+      sheen: 1, sheenColor: new THREE.Color(0x4f7a42), sheenRoughness: 0.55,
+      normalMap: weave, normalScale: new THREE.Vector2(0.5, 0.5),
+    }),
+    clothInner: new THREE.MeshStandardMaterial({
+      name: 'wool_inner', color: 0x0c1a0a, roughness: 1, metalness: 0, side: THREE.BackSide,
+      normalMap: weave, normalScale: new THREE.Vector2(0.4, 0.4),
+    }),
+  };
 }
 
 /** Depth-only head and neck stand-ins so hood parts behind the wearer stay hidden. */

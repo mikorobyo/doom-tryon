@@ -20,9 +20,9 @@ h1 span { display: block; font-size: 20px; font-weight: 500; color: #9cc191; let
 #msg { min-height: 3em; margin-top: 16px !important; font-size: 15px; }
 #msg.err { color: #ffb4a8; }
 
-#bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: 10px;
+#bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: 8px;
   padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
-#bar button { font: inherit; font-size: 15px; min-height: 44px; padding: 0 18px; border-radius: 22px;
+#bar button { font: inherit; font-size: 15px; min-height: 44px; padding: 0 14px; border-radius: 22px;
   border: 1px solid #ffffff40; background: #0b0d0cb0; color: #fff; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 #bar button[aria-pressed="true"] { background: #2f5a2ae0; border-color: #7fb070; }
 

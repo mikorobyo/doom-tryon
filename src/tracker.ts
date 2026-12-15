@@ -1,4 +1,4 @@
-import { FaceLandmarker, FilesetResolver, ImageSegmenter, type FaceLandmarkerResult } from '@mediapipe/tasks-vision';
+import { FaceLandmarker, FilesetResolver, ImageSegmenter, PoseLandmarker, type FaceLandmarkerResult } from '@mediapipe/tasks-vision';
 
 type Fileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
 
@@ -49,6 +49,19 @@ export async function createSegmenters(fileset: Fileset): Promise<Segmenters> {
   }));
   const [hair, person] = await Promise.all([make('hair_segmenter.tflite'), make('selfie_segmenter.tflite')]);
   return { hair: hair.task, person: person.task };
+}
+
+/** Body tracking (lite, 5.8 MB) for the shoulders; loaded after the face tracker is running. */
+export async function createPose(fileset: Fileset): Promise<PoseLandmarker> {
+  const { task } = await withFallback(d => PoseLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: base() + 'models/pose_landmarker_lite.task', delegate: d },
+    runningMode: 'VIDEO',
+    numPoses: 1,
+    minPoseDetectionConfidence: 0.5,
+    minPosePresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5,
+  }));
+  return task;
 }
 
 export type { FaceLandmarkerResult };

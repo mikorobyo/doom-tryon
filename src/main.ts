@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { createSegmenters, createTracker, type Tracker } from './tracker';
+import { createPose, createSegmenters, createTracker, type Tracker } from './tracker';
+import { TorsoTracker } from './torso';
+import { buildArmor, buildNeckMail } from './armor';
 import { HairFix } from './hairfix';
 import { OneEuro, OneEuroQuat, OneEuroVec3 } from './filter';
 import { buildFaceOccluder } from './mask';
 import { buildDoomMask, startBake } from './doomMask';
-import { buildHood, buildHeadOccluders } from './hood';
+import { buildHood, buildHeadOccluders, clothMaterials } from './hood';
 import { makeClothTextures, makeIronTextures } from './textures';
 import canon from './data/canonical.json';
 import { buildSkinEffects } from './skin';
@@ -87,7 +89,10 @@ function run(tracker: Tracker) {
   // The camera shader also paints over hair that pokes out of the hood (see hairfix.ts).
   const hairFix = new HairFix(video, videoTex);
   bgScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), hairFix.bgMaterial));
-  createSegmenters(tracker.fileset).then(s => hairFix.attach(s)).catch(e => console.warn('Hair segmentation unavailable', e));
+  // Load order: segmenters, then the (bigger) body tracker; the costume uses head-based shoulders until then.
+  const torsoTracker = new TorsoTracker(video);
+  createSegmenters(tracker.fileset).then(s => hairFix.attach(s)).catch(e => console.warn('Hair segmentation unavailable', e))
+    .then(() => createPose(tracker.fileset)).then(p => torsoTracker.attach(p)).catch(e => console.warn('Body tracking unavailable', e));
 
   // --- 3D scene in the tracker's camera space (cm, camera at origin looking down -z). ---
   const scene = new THREE.Scene();
@@ -102,7 +107,8 @@ function run(tracker: Tracker) {
 
   const head = new THREE.Group(); head.matrixAutoUpdate = false;
   const body = new THREE.Group(); body.matrixAutoUpdate = false;
-  scene.add(head, body);
+  const torso = new THREE.Group(); torso.matrixAutoUpdate = false;
+  scene.add(head, body, torso);
 
   const iron = makeIronTextures();
   const cloth = makeClothTextures();
@@ -112,6 +118,10 @@ function run(tracker: Tracker) {
   const skin = buildSkinEffects();
   head.add(mask.faceOccluder, occ.head, skin.group, mask.group, hood.group);
   body.add(occ.neck);
+  const neckMail = buildNeckMail();
+  body.add(neckMail);
+  const armor = buildArmor(clothMaterials(cloth.normal));
+  torso.add(armor);
 
   // An artist-made mask (public/costumes/doom/mask.glb) replaces the placeholder when present.
   let maskSource = 'procedural';
@@ -171,6 +181,7 @@ function run(tracker: Tracker) {
   let haveTarget = false, lastSeen = -1e9, lost = true;
   let lastVideoTime = -1, lastTs = 0, frame = 0, prev = performance.now();
   let infMs = 0, fps = 0;
+  let showArmor = true;
   let showHood = true, showMask = true, showDebug = false, glowTarget = 0, glow = 0, hairOn = 0, hairEnabled = true;
   const shoulder = new THREE.Vector3(), hp = new THREE.Vector3();
   const toUv = (v: THREE.Vector3) => new THREE.Vector2((v.x + 1) / 2, (v.y + 1) / 2);
@@ -179,7 +190,7 @@ function run(tracker: Tracker) {
   const neckW = new THREE.Vector3();
 
   const checks: { i: number; dx: number; dy: number }[] = [];
-  (window as any).__doom = { checks, hairEnabled: (v: boolean) => { hairEnabled = v; hairOn = v ? 1 : 0; }, hairDebug: (v: boolean) => (hairFix.bgMaterial.uniforms.uDebug.value = v ? 1 : 0), sway: () => hood.blend.uSway.value.map(v => +v.length().toFixed(2)), hair: () => ({ ready: hairFix.ready, ms: hairFix.segMs, on: hairOn }), setGlow: (v: number) => (glowTarget = glow = v), state: () => ({ maskSource, vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
+  (window as any).__doom = { checks, pose: () => ({ ready: torsoTracker.ready, conf: torsoTracker.confidence, ms: torsoTracker.ms, ...torsoTracker.debug }), hairEnabled: (v: boolean) => { hairEnabled = v; hairOn = v ? 1 : 0; }, hairDebug: (v: boolean) => (hairFix.bgMaterial.uniforms.uDebug.value = v ? 1 : 0), sway: () => hood.blend.uSway.value.map(v => +v.length().toFixed(2)), hair: () => ({ ready: hairFix.ready, ms: hairFix.segMs, on: hairOn }), setGlow: (v: number) => (glowTarget = glow = v), state: () => ({ maskSource, vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
 
   function tick() {
     const now = performance.now();
@@ -212,6 +223,8 @@ function run(tracker: Tracker) {
       if (frame % 12 === 0) sampleLight();
       // Hair masks: one of the two segmenters every other frame (every 4th on slow phones).
       if (showHood && head.visible && frame % (fps < 20 ? 4 : 2) === 0) hairFix.update(renderer, now);
+      // Shoulders: body tracking every 4th frame (8th on slow phones), at the neck's depth.
+      if (showArmor && head.visible && frame % (fps < 20 ? 8 : 4) === 1) torsoTracker.detect(now, fullCam, neckW.z);
       if (frame % envEvery === 0) {
         scene.environment = venv.update();
         envEvery = fps < 22 ? 40 : 15; // back off on slow phones
@@ -221,6 +234,8 @@ function run(tracker: Tracker) {
     const visible = haveTarget && now - lastSeen < 350;
     if (!visible) lost = true;
     head.visible = body.visible = visible;
+    torso.visible = visible && showArmor;
+    neckMail.visible = showArmor;
     hint.hidden = visible;
 
     if (visible) {
@@ -238,6 +253,8 @@ function run(tracker: Tracker) {
       body.matrixWorldNeedsUpdate = true;
       hood.blend.uBodyRel.value.copy(head.matrix).invert().multiply(B);
       hood.sway.step(head.matrix, B, dt);
+      torso.matrix.copy(torsoTracker.compose(B, now, dt));
+      torso.matrixWorldNeedsUpdate = true;
       // Shoulder line: hair below it (long hair over the chest) is left alone.
       shoulder.set(0, -15, -4.5).applyMatrix4(B).project(fullCam);
     }
@@ -266,7 +283,7 @@ function run(tracker: Tracker) {
     if (showDebug && frame % 10 === 0) {
       debugEl.textContent = `fps ${fps.toFixed(0)}  track ${infMs.toFixed(1)}ms (${tracker.delegate})\n` +
         `video ${vw}×${vh}  view ${cw}×${ch}\nlight ${ambient.lum.toFixed(2)}  scale ${S.x.toFixed(2)}  mask ${maskSource}\n` +
-        `hair ${hairFix.ready ? hairFix.segMs.toFixed(1) + 'ms' : 'loading'}\n` +
+        `hair ${hairFix.ready ? hairFix.segMs.toFixed(1) + 'ms' : 'loading'}  pose ${torsoTracker.ready ? torsoTracker.ms.toFixed(1) + 'ms ' + Math.round(torsoTracker.confidence * 100) + '%' : 'loading'}\n` +
         (checks.length ? `align err ${checks.map(c => Math.hypot(c.dx, c.dy).toFixed(1)).join(' ')} px` : '');
     }
     requestAnimationFrame(tick);
@@ -297,6 +314,7 @@ function run(tracker: Tracker) {
   };
   toggle('tHood', v => (showHood = v));
   toggle('tMask', v => (showMask = v));
+  toggle('tArmor', v => (showArmor = v));
   toggle('tGlow', v => (glowTarget = v ? 1 : 0));
   toggle('tDebug', v => { showDebug = v; debugEl.hidden = !v; });
 
