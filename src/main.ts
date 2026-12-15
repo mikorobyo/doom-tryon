@@ -1,0 +1,255 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createTracker, type Tracker } from './tracker';
+import { OneEuro, OneEuroQuat, OneEuroVec3 } from './filter';
+import { buildMask } from './mask';
+import { buildHood, buildHeadOccluders } from './hood';
+import { makeClothTextures, makeIronTextures } from './textures';
+import canon from './data/canonical.json';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const canvas = $<HTMLCanvasElement>('view');
+const video = $<HTMLVideoElement>('cam');
+const intro = $('intro'), startBtn = $<HTMLButtonElement>('start'), msg = $('msg');
+const bar = $('bar'), debugEl = $('debug'), hint = $('hint');
+
+// MediaPipe's face-geometry pipeline assumes this vertical field of view for the input frame.
+const TRACKER_FOV = 63;
+// Neck pivot in canonical face space (cm): the drape rotates about this, not the nose.
+const NECK = new THREE.Vector3(0, -9.5, -4.5);
+
+function say(text: string, err = false) { msg.textContent = text; msg.classList.toggle('err', err); }
+
+const portrait = () => window.innerHeight > window.innerWidth;
+
+async function openCamera(): Promise<MediaStream> {
+  if (!window.isSecureContext) throw new Error('This page must be opened over HTTPS to use the camera.');
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot open the camera.');
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      // Ask for a frame shaped like the screen so little of it is cropped away.
+      video: portrait()
+        ? { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 1280 }, frameRate: { ideal: 30 } }
+        : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+    });
+  } catch (e) {
+    const name = (e as DOMException).name;
+    if (name === 'NotAllowedError') throw new Error('Camera access was blocked. Allow the camera for this site in your browser settings, then reload.');
+    if (name === 'NotFoundError' || name === 'OverconstrainedError') throw new Error('No front camera was found.');
+    throw e;
+  }
+}
+
+startBtn.addEventListener('click', async () => {
+  startBtn.disabled = true;
+  try {
+    say('Opening camera…');
+    const stream = await openCamera();
+    video.srcObject = stream;
+    await video.play();
+    if (!video.videoWidth) await new Promise(r => video.addEventListener('loadedmetadata', r, { once: true }));
+    const tracker = await createTracker(s => say(s));
+    say('Forging the mask…');
+    await new Promise(r => setTimeout(r, 30)); // let the message paint
+    run(tracker);
+    intro.hidden = true;
+    intro.style.display = 'none';
+    bar.hidden = false;
+  } catch (e) {
+    console.error(e);
+    say((e as Error).message || String(e), true);
+    startBtn.disabled = false;
+  }
+});
+
+function run(tracker: Tracker) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.autoClear = false;
+
+  // --- Background: the camera feed, cropped exactly like CSS object-fit: cover. ---
+  const videoTex = new THREE.VideoTexture(video);
+  videoTex.colorSpace = THREE.SRGBColorSpace;
+  const bgScene = new THREE.Scene();
+  const bgCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  bgScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2),
+    new THREE.MeshBasicMaterial({ map: videoTex, toneMapped: false, depthTest: false, depthWrite: false })));
+
+  // --- 3D scene in the tracker's camera space (cm, camera at origin looking down -z). ---
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(TRACKER_FOV, 1, 1, 10000);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.8;
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x303830, 0.5);
+  const key = new THREE.DirectionalLight(0xffffff, 1.4);
+  key.position.set(-30, 60, 40);
+  scene.add(hemi, key);
+
+  const head = new THREE.Group(); head.matrixAutoUpdate = false;
+  const body = new THREE.Group(); body.matrixAutoUpdate = false;
+  scene.add(head, body);
+
+  const iron = makeIronTextures();
+  const cloth = makeClothTextures();
+  const mask = buildMask(iron);
+  const hood = buildHood(cloth.normal);
+  const occ = buildHeadOccluders();
+  head.add(mask.faceOccluder, occ.head, mask.group, hood.group);
+  body.add(occ.neck);
+
+  // --- Layout: match the 3D camera to the visible (cropped) part of the video. ---
+  let vw = 0, vh = 0, cw = 0, ch = 0;
+  function layout() {
+    vw = video.videoWidth; vh = video.videoHeight;
+    cw = window.innerWidth; ch = window.innerHeight;
+    renderer.setSize(cw, ch, false);
+    const s = Math.max(cw / vw, ch / vh);
+    const sw = cw / s, sh = ch / s, x0 = (vw - sw) / 2, y0 = (vh - sh) / 2;
+    videoTex.repeat.set(sw / vw, sh / vh);
+    videoTex.offset.set(x0 / vw, y0 / vh);
+    camera.setViewOffset(vw, vh, x0, y0, sw, sh);
+    camera.updateProjectionMatrix();
+  }
+  layout();
+  window.addEventListener('resize', layout);
+
+  // --- Light estimation from the camera image (cheap: 16×16 average). ---
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 16;
+  const pctx = probe.getContext('2d', { willReadFrequently: true })!;
+  const ambient = { lum: 0.4, color: new THREE.Color(1, 1, 1) };
+  const toLin = (c: number) => Math.pow(c / 255, 2.2);
+  function sampleLight() {
+    pctx.drawImage(video, 0, 0, 16, 16);
+    const d = pctx.getImageData(0, 0, 16, 16).data;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) { r += toLin(d[i]); g += toLin(d[i + 1]); b += toLin(d[i + 2]); }
+    const n = d.length / 4; r /= n; g /= n; b /= n;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    ambient.lum += (lum - ambient.lum) * 0.3;
+    const m = Math.max(r, g, b, 1e-4);
+    ambient.color.lerp(new THREE.Color(0.5 + 0.5 * r / m, 0.5 + 0.5 * g / m, 0.5 + 0.5 * b / m), 0.3);
+  }
+
+  // --- Tracking state and smoothing. ---
+  const posF = new OneEuroVec3(1.0, 0.015);
+  const rotF = new OneEuroQuat(1.6, 0.5);
+  const scaleF = new OneEuro(0.6, 0.0);
+  const M = new THREE.Matrix4(), tp = new THREE.Vector3(), tq = new THREE.Quaternion(), ts = new THREE.Vector3();
+  const fp = new THREE.Vector3(), fq = new THREE.Quaternion(), S = new THREE.Vector3();
+  let haveTarget = false, lastSeen = -1e9, lost = true;
+  let lastVideoTime = -1, lastTs = 0, frame = 0, prev = performance.now();
+  let infMs = 0, fps = 0;
+  let showHood = true, showMask = true, showDebug = false;
+
+  const B = new THREE.Matrix4(), tmp = new THREE.Matrix4(), bq = new THREE.Quaternion(), ID = new THREE.Quaternion();
+  const neckW = new THREE.Vector3();
+
+  const checks: { i: number; dx: number; dy: number }[] = [];
+  (window as any).__doom = { checks, state: () => ({ vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
+
+  function tick() {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - prev) / 1000);
+    prev = now;
+    fps += ((dt > 0 ? 1 / dt : 0) - fps) * 0.05;
+    frame++;
+    if (video.videoWidth !== vw || video.videoHeight !== vh) layout();
+
+    if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+      lastVideoTime = video.currentTime;
+      const ts0 = Math.max(lastTs + 1, Math.round(now));
+      lastTs = ts0;
+      const t0 = performance.now();
+      const res = tracker.landmarker.detectForVideo(video, ts0);
+      infMs += (performance.now() - t0 - infMs) * 0.1;
+      const mat = res.facialTransformationMatrixes?.[0];
+      if (mat) {
+        M.fromArray(mat.data);
+        M.decompose(tp, tq, ts);
+        haveTarget = true;
+        lastSeen = now;
+        if (lost) { posF.reset(); rotF.reset(); scaleF.reset(); lost = false; }
+        if (frame % 30 === 0 && res.faceLandmarks?.[0]) alignmentCheck(res.faceLandmarks[0]);
+      }
+      if (frame % 12 === 0) sampleLight();
+    }
+
+    const visible = haveTarget && now - lastSeen < 350;
+    if (!visible) lost = true;
+    head.visible = body.visible = visible;
+    hint.hidden = visible;
+
+    if (visible) {
+      posF.filter(tp, dt, fp);
+      rotF.filter(tq, dt, fq);
+      const s = scaleF.filter((ts.x + ts.y + ts.z) / 3, dt);
+      S.set(s, s, s);
+      head.matrix.compose(fp, fq, S);
+      head.matrixWorldNeedsUpdate = true;
+      // Body: pinned at the neck, keeps only a fraction of the head's rotation.
+      neckW.copy(NECK).applyMatrix4(head.matrix);
+      bq.copy(ID).slerp(fq, 0.3);
+      B.compose(neckW, bq, S).multiply(tmp.makeTranslation(-NECK.x, -NECK.y, -NECK.z));
+      body.matrix.copy(B);
+      body.matrixWorldNeedsUpdate = true;
+      hood.blend.uBodyRel.value.copy(head.matrix).invert().multiply(B);
+    }
+    mask.group.visible = showMask;
+    hood.group.visible = showHood;
+
+    // Ease lighting toward the room estimate.
+    const targetEnv = THREE.MathUtils.clamp(0.25 + ambient.lum * 2.4, 0.25, 1.5);
+    scene.environmentIntensity += (targetEnv - scene.environmentIntensity) * 0.1;
+    key.intensity += (THREE.MathUtils.clamp(0.3 + ambient.lum * 4, 0.3, 2.4) - key.intensity) * 0.1;
+    hemi.color.copy(ambient.color);
+    hemi.intensity = THREE.MathUtils.clamp(0.15 + ambient.lum * 1.5, 0.15, 1.0);
+
+    renderer.clear();
+    renderer.render(bgScene, bgCam);
+    renderer.clearDepth();
+    renderer.render(scene, camera);
+
+    if (showDebug && frame % 10 === 0) {
+      debugEl.textContent = `fps ${fps.toFixed(0)}  track ${infMs.toFixed(1)}ms (${tracker.delegate})\n` +
+        `video ${vw}×${vh}  view ${cw}×${ch}\nlight ${ambient.lum.toFixed(2)}  scale ${S.x.toFixed(2)}\n` +
+        (checks.length ? `align err ${checks.map(c => Math.hypot(c.dx, c.dy).toFixed(1)).join(' ')} px` : '');
+    }
+    requestAnimationFrame(tick);
+  }
+
+  /** Projects canonical landmarks through the tracker's pose and compares with detected 2D points (pixels). */
+  const canonical = canon.positions;
+  function alignmentCheck(lms: { x: number; y: number }[]) {
+    checks.length = 0;
+    const full = camera.clone();
+    full.clearViewOffset();
+    full.aspect = vw / vh;
+    full.updateProjectionMatrix();
+    for (const i of [1, 33, 263, 61, 291, 152]) {
+      const v = new THREE.Vector3(canonical[i * 3], canonical[i * 3 + 1], canonical[i * 3 + 2]).applyMatrix4(M).project(full);
+      checks.push({ i, dx: ((v.x + 1) / 2 - lms[i].x) * vw, dy: ((1 - v.y) / 2 - lms[i].y) * vh });
+    }
+  }
+
+  // --- UI toggles. ---
+  const toggle = (id: string, set: (v: boolean) => void) => {
+    const b = $<HTMLButtonElement>(id);
+    b.addEventListener('click', () => {
+      const v = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', String(v));
+      set(v);
+    });
+  };
+  toggle('tHood', v => (showHood = v));
+  toggle('tMask', v => (showMask = v));
+  toggle('tDebug', v => { showDebug = v; debugEl.hidden = !v; });
+
+  requestAnimationFrame(tick);
+}
+

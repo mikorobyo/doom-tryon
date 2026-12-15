@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#0b0d0c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Doom try-on</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <video id="cam" playsinline muted autoplay></video>
+
+  <section id="intro">
+    <div class="card">
+      <h1>Doom<span>try-on</span></h1>
+      <p>Your front camera puts the iron mask and hood on you, live. Everything runs on this phone. No video is uploaded.</p>
+      <button id="start" type="button">Put on the mask</button>
+      <p id="msg" role="status"></p>
+    </div>
+  </section>
+
+  <nav id="bar" hidden>
+    <button id="tHood" type="button" aria-pressed="true">Hood</button>
+    <button id="tMask" type="button" aria-pressed="true">Mask</button>
+    <button id="tDebug" type="button" aria-pressed="false">Stats</button>
+  </nav>
+  <pre id="debug" hidden></pre>
+  <p id="hint" hidden>Show your face to the camera</p>
+
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

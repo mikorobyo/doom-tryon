@@ -1,0 +1,32 @@
+:root { color-scheme: dark; --green: #2f5a2a; --steel: #a7adb1; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #0b0d0c; color: #e9ece9; overflow: hidden;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+
+/* The canvas is mirrored so the view behaves like a mirror (selfie view). */
+#view { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; transform: scaleX(-1); touch-action: none; }
+#cam { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+#intro { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px;
+  background: radial-gradient(120% 80% at 50% 20%, #1d3a1b 0%, #0b0d0c 70%); }
+.card { max-width: 380px; text-align: center; }
+h1 { margin: 0 0 12px; font-size: 52px; line-height: 1.05; letter-spacing: .02em; color: var(--steel); }
+h1 span { display: block; font-size: 20px; font-weight: 500; color: #9cc191; letter-spacing: .04em; }
+.card p { color: #c5cbc5; margin: 0 0 24px; }
+#start { font: inherit; font-weight: 650; font-size: 18px; min-height: 52px; padding: 0 28px; border-radius: 26px; border: 0;
+  background: var(--green); color: #fff; cursor: pointer; box-shadow: 0 0 0 1px #5f8f57 inset; }
+#start:disabled { opacity: .6; }
+#start:focus-visible, #bar button:focus-visible { outline: 3px solid #b9e3a9; outline-offset: 3px; }
+#msg { min-height: 3em; margin-top: 16px !important; font-size: 15px; }
+#msg.err { color: #ffb4a8; }
+
+#bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: 10px;
+  padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+#bar button { font: inherit; font-size: 15px; min-height: 44px; padding: 0 18px; border-radius: 22px;
+  border: 1px solid #ffffff40; background: #0b0d0cb0; color: #fff; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+#bar button[aria-pressed="true"] { background: #2f5a2ae0; border-color: #7fb070; }
+
+#debug { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 8px; margin: 0; padding: 6px 8px; border-radius: 6px;
+  background: #000a; font: 12px/1.4 ui-monospace, Menlo, monospace; color: #b8f0a8; pointer-events: none; }
+#hint { position: fixed; left: 0; right: 0; top: 40%; margin: 0; text-align: center; font-size: 18px; font-weight: 600;
+  text-shadow: 0 1px 6px #000; pointer-events: none; }
