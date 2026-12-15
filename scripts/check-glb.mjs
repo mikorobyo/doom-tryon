@@ -4,7 +4,7 @@ import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
 
-const BUDGET = { mask: { tris: 25000, mb: 2.5 }, hood: { tris: 12000, mb: 2 }, shoulders: { tris: 18000, mb: 3 } };
+const BUDGET = { mask: { tris: 35000, mb: 3 }, hood: { tris: 12000, mb: 2 }, shoulders: { tris: 18000, mb: 3 } };
 const file = process.argv[2];
 if (!file) { console.error('usage: npm run check:glb <file.glb>'); process.exit(2); }
 const part = Object.keys(BUDGET).find(k => file.toLowerCase().includes(k)) ?? 'mask';

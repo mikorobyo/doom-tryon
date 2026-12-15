@@ -68,8 +68,8 @@ def main():
     bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16)
     head = bpy.context.active_object
     head.name = "REF_head_volume"
-    head.scale = (7.4, 9.6, 10.4)          # x, depth, height
-    head.location = (0.0, 5.0, 1.6)        # glTF (x, y, z) = (0, 1.6, -5) → Blender (x, -z, y)
+    head.scale = (7.4, 9.0, 10.4)          # x, depth, height
+    head.location = (0.0, 6.0, 1.6)        # glTF (x, y, z) = (0, 1.6, -6) → Blender (x, -z, y)
     head.display_type = "WIRE"
     head.hide_select = True
     move_to([head], ref)

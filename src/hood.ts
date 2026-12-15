@@ -20,7 +20,7 @@ const smooth01 = (a: number, b: number, x: number) => {
 /** Opening angle measured from the forward axis, per direction around the face. */
 function openAngle(phi: number) {
   const s = Math.sin(phi);
-  return s >= 0 ? (50 - 22 * Math.pow(s, 1.2)) * deg : (50 + 62 * Math.pow(-s, 1.6)) * deg;
+  return s >= 0 ? (50 - 30 * Math.pow(s, 1.2)) * deg : (50 + 62 * Math.pow(-s, 1.6)) * deg;
 }
 
 function surfacePoint(phi: number, u: number, out: THREE.Vector3) {
@@ -120,8 +120,9 @@ export function buildHood(weave: THREE.Texture) {
 /** Depth-only head and neck stand-ins so hood parts behind the wearer stay hidden. */
 export function buildHeadOccluders() {
   const head = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24), occluderMaterial());
-  head.scale.set(7.4, 10.4, 9.6);
-  head.position.set(0, 1.6, -5.0);
+  // Kept behind the eye sockets (the face occluder covers the front of the face).
+  head.scale.set(7.4, 10.4, 9.0);
+  head.position.set(0, 1.6, -6.0);
   head.renderOrder = -1;
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.5, 26, 24), occluderMaterial());
   neck.position.set(0, -19, -4.5);

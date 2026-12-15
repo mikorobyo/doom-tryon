@@ -24,7 +24,8 @@ Phones need HTTPS for the camera. Pushing to `main` deploys to GitHub Pages via 
 | `src/tracker.ts` | MediaPipe FaceLandmarker (GPU, CPU fallback) with the face transformation matrix enabled |
 | `src/main.ts` | Camera, cover-cropped video background, 3D camera matched to the tracker (63° vertical FOV + view offset), tracking loop, light estimation, UI |
 | `src/filter.ts` | One Euro filters for position, rotation and scale: smooth at rest, low lag in motion |
-| `src/mask.ts` | Procedural iron mask built from MediaPipe's canonical face mesh, so it aligns with no fitting: eye slots, brow ridge, narrowed nose, flat mouth plate and grille, seams, rivets, thickness |
+| `src/doomMask.ts` | The Doom mask: a hard-surface design (planes and creases) in the tracker's canonical face space, so it aligns with no fitting. Brow band, forehead V, tilted eye slots, faceted nose, muzzle, grille, frown creases, squared chin, riveted plates. It never comes within 3.5 mm of the wearer's face. Crisp edges come from a normal map baked from the exact design (`src/bake.worker.ts`) |
+| `src/mask.ts` | Face helpers: eye landmark rings and the depth-only face stand-in |
 | `src/hood.ts` | Placeholder hood with folds, rolled hem and dark interior. The drape blends toward a neck-pinned "body" transform so it doesn't swing rigidly with the head. Depth-only head and neck stand-ins |
 | `src/textures.ts` | Procedural hammered-iron and wool-weave textures |
 | `src/envmap.ts` | Reflections from the camera image: a blurred panorama of the frame plus the phone screen's glow, prefiltered (PMREM) and refreshed a few times a second |
@@ -33,6 +34,8 @@ Phones need HTTPS for the camera. Pushing to `main` deploys to GitHub Pages via 
 | `art/` | Starter kit for the real mask: Blender setup and export scripts, the starter GLB, authoring guide ([art/README.md](art/README.md)) |
 | `scripts/check-glb.mjs` | `npm run check:glb <file>`: checks a model against the phone budget |
 | `public/` | Tracker model and WASM, bundled so no CDN is needed |
+
+Dev tools: `/tools/mask-view.html` renders the mask from three angles (add `?face=0` to hide the face), `/tools/export-mask.html` exports it as a GLB, and `npm run check:clearance` maps where the design had to be pushed off the face.
 
 Tap **Stats** for fps, tracking time and an alignment self-check (pixel error between the mask pose and detected landmarks).
 

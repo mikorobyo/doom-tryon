@@ -57,7 +57,7 @@ tracker fits to your real face every frame, so anything modelled on it lines up 
 
 | Part | Triangles | File size | Textures |
 |---|---|---|---|
-| Mask | ≤ 25,000 | ≤ 2.5 MB | ≤ 2048 px, 1024 preferred |
+| Mask | ≤ 35,000 | ≤ 3 MB | ≤ 2048 px, 1024 preferred |
 | Hood (Phase 2) | ≤ 12,000 | ≤ 2 MB | ≤ 1024 px |
 | Shoulders (Phase 3) | ≤ 18,000 | ≤ 3 MB | ≤ 2048 px |
 
@@ -66,11 +66,11 @@ tracker fits to your real face every frame, so anything modelled on it lines up 
 | File | What it is |
 |---|---|
 | `starter/canonical_face_model.obj` | The tracker's reference face (from MediaPipe, Apache 2.0) |
-| `starter/doom_mask_starter.glb` | The current code-generated mask, as editable geometry |
+| `starter/doom_mask_starter.glb` | The current code-generated mask: plate, inner edges, rivets, a baked normal map for the crisp edges, and cut-out openings (alpha clip) |
 | `blender/setup_scene.py` | Builds the starter scene |
 | `blender/export_mask.py` | Exports the `Costume` collection to the app |
 
-Regenerate the starter after changing `src/mask.ts`: run `npm run dev`, open `/tools/export-mask.html` and download it.
+Regenerate the starter after changing `src/doomMask.ts`: run `npm run dev`, open `/tools/export-mask.html` and download it.
 
 The setup and export scripts were tested with Blender 4.2's Python module: the round trip reproduces the starter's
 geometry exactly.

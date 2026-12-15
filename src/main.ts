@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createTracker, type Tracker } from './tracker';
 import { OneEuro, OneEuroQuat, OneEuroVec3 } from './filter';
-import { buildMask } from './mask';
+import { buildFaceOccluder } from './mask';
+import { buildDoomMask, startBake } from './doomMask';
 import { buildHood, buildHeadOccluders } from './hood';
 import { makeClothTextures, makeIronTextures } from './textures';
 import canon from './data/canonical.json';
@@ -22,6 +23,9 @@ const TRACKER_FOV = 63;
 const NECK = new THREE.Vector3(0, -9.5, -4.5);
 
 function say(text: string, err = false) { msg.textContent = text; msg.classList.toggle('err', err); }
+
+// Bake the mask's edge detail in the background while the camera and tracker load.
+const bake = startBake();
 
 const portrait = () => window.innerHeight > window.innerWidth;
 
@@ -99,7 +103,7 @@ function run(tracker: Tracker) {
 
   const iron = makeIronTextures();
   const cloth = makeClothTextures();
-  const mask = buildMask(iron);
+  const mask = { group: buildDoomMask(iron, bake), faceOccluder: buildFaceOccluder() };
   const hood = buildHood(cloth.normal);
   const occ = buildHeadOccluders();
   const skin = buildSkinEffects();

@@ -58,8 +58,9 @@ export function buildSkinEffects() {
   // --- Eye sockets: a patch of the real face around each eye, darker toward the rim and brow. ---
   for (const ring of [EYE_R, EYE_L]) {
     const c = eyeCentre(ring);
-    const e = (p: THREE.Vector3) => Math.hypot((p.x - c.x) / 1.5, (p.y - c.y) / 0.75);
-    const keep = tris.filter(t => t.every(i => e(P[i]) < 1.7));
+    // Covers the whole tilted eye slot (x ≈ 1.3–5.1, y ≈ 1.7–4.2 cm).
+    const e = (p: THREE.Vector3) => Math.hypot((p.x - c.x) / 1.6, (p.y - c.y - 0.35) / 1.0);
+    const keep = tris.filter(t => t.some(i => e(P[i]) < 2.0));
     const used = [...new Set(keep.flat())];
     const remap = new Map(used.map((v, k) => [v, k]));
     const pos: number[] = [], a: number[] = [], uv: number[] = [];
@@ -67,9 +68,10 @@ export function buildSkinEffects() {
       uv.push((P[i].x - c.x) / 3.4 + 0.5, (P[i].y - c.y) / 2.0 + 0.5);
       const p = P[i].clone().addScaledVector(n[i], 0.08);
       pos.push(p.x, p.y, p.z);
-      const rim = smooth01(0.25, 1.05, e(P[i]));
-      const brow = smooth01(c.y - 0.3, c.y + 0.6, P[i].y);
-      a.push(Math.min(0.92, 0.28 + 0.5 * rim + 0.22 * brow));
+      // Dark voids like the reference: the eye stays faintly visible in the middle.
+      const rim = smooth01(0.3, 1.0, e(P[i]));
+      const brow = smooth01(c.y - 0.2, c.y + 0.8, P[i].y);
+      a.push(Math.min(0.96, 0.7 + 0.26 * rim + 0.1 * brow));
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -80,6 +82,27 @@ export function buildSkinEffects() {
     m.renderOrder = 1;
     group.add(m);
     sockets.push(g);
+  }
+
+  // --- Mouth: the grille slot reads as a dark gap, not lips. ---
+  {
+    const e = (p: THREE.Vector3) => Math.hypot(p.x / 2.9, (p.y + 4.25) / 0.9);
+    const keep = tris.filter(t => t.every(i => e(P[i]) < 1.4));
+    const used = [...new Set(keep.flat())];
+    const remap = new Map(used.map((v, k) => [v, k]));
+    const pos: number[] = [], a: number[] = [];
+    for (const i of used) {
+      const p = P[i].clone().addScaledVector(n[i], 0.08);
+      pos.push(p.x, p.y, p.z);
+      a.push(0.9);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('aA', new THREE.Float32BufferAttribute(a, 1));
+    g.setIndex(keep.flatMap(t => t.map(i => remap.get(i)!)));
+    const m = new THREE.Mesh(g, shadowMaterial(strength));
+    m.renderOrder = 1;
+    group.add(m);
   }
 
   // --- Contact shadow under the jaw: a band from the mask's lower edge down onto the neck. ---

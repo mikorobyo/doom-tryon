@@ -36,8 +36,8 @@ export class VideoEnvironment {
     const g = bctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#ffffff');
     g.addColorStop(0.35, '#c4c4c4');
-    g.addColorStop(0.6, '#8a8a8a');
-    g.addColorStop(1, '#383838');
+    g.addColorStop(0.6, '#9c9c9c');
+    g.addColorStop(1, '#5e5e5e');
     bctx.globalAlpha = 1;
     bctx.fillStyle = g;
     bctx.fillRect(0, 0, W, H);
