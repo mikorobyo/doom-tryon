@@ -6,6 +6,9 @@ import { buildMask } from './mask';
 import { buildHood, buildHeadOccluders } from './hood';
 import { makeClothTextures, makeIronTextures } from './textures';
 import canon from './data/canonical.json';
+import { buildSkinEffects } from './skin';
+import { VideoEnvironment } from './envmap';
+import { loadCostumePart } from './costume';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('view');
@@ -99,8 +102,22 @@ function run(tracker: Tracker) {
   const mask = buildMask(iron);
   const hood = buildHood(cloth.normal);
   const occ = buildHeadOccluders();
-  head.add(mask.faceOccluder, occ.head, mask.group, hood.group);
+  const skin = buildSkinEffects();
+  head.add(mask.faceOccluder, occ.head, skin.group, mask.group, hood.group);
   body.add(occ.neck);
+
+  // An artist-made mask (public/costumes/doom/mask.glb) replaces the placeholder when present.
+  let maskSource = 'procedural';
+  loadCostumePart('doom', 'mask').then(obj => {
+    if (!obj) return;
+    mask.group.clear();
+    mask.group.add(obj);
+    maskSource = 'glb';
+  });
+
+  // Reflections from the camera image, refreshed a few times a second.
+  const venv = new VideoEnvironment(renderer, video);
+  let envEvery = 15;
 
   // --- Layout: match the 3D camera to the visible (cropped) part of the video. ---
   let vw = 0, vh = 0, cw = 0, ch = 0;
@@ -145,13 +162,13 @@ function run(tracker: Tracker) {
   let haveTarget = false, lastSeen = -1e9, lost = true;
   let lastVideoTime = -1, lastTs = 0, frame = 0, prev = performance.now();
   let infMs = 0, fps = 0;
-  let showHood = true, showMask = true, showDebug = false;
+  let showHood = true, showMask = true, showDebug = false, glowTarget = 0, glow = 0;
 
   const B = new THREE.Matrix4(), tmp = new THREE.Matrix4(), bq = new THREE.Quaternion(), ID = new THREE.Quaternion();
   const neckW = new THREE.Vector3();
 
   const checks: { i: number; dx: number; dy: number }[] = [];
-  (window as any).__doom = { checks, state: () => ({ vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
+  (window as any).__doom = { checks, setGlow: (v: number) => (glowTarget = glow = v), state: () => ({ maskSource, vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
 
   function tick() {
     const now = performance.now();
@@ -178,6 +195,10 @@ function run(tracker: Tracker) {
         if (frame % 30 === 0 && res.faceLandmarks?.[0]) alignmentCheck(res.faceLandmarks[0]);
       }
       if (frame % 12 === 0) sampleLight();
+      if (frame % envEvery === 0) {
+        scene.environment = venv.update();
+        envEvery = fps < 22 ? 40 : 15; // back off on slow phones
+      }
     }
 
     const visible = haveTarget && now - lastSeen < 350;
@@ -201,10 +222,15 @@ function run(tracker: Tracker) {
       hood.blend.uBodyRel.value.copy(head.matrix).invert().multiply(B);
     }
     mask.group.visible = showMask;
+    skin.group.visible = showMask;
+    glow += (glowTarget - glow) * Math.min(1, dt * 4);
+    skin.setGlow(glow);
+    skin.tick(now / 1000);
     hood.group.visible = showHood;
 
     // Ease lighting toward the room estimate.
-    const targetEnv = THREE.MathUtils.clamp(0.25 + ambient.lum * 2.4, 0.25, 1.5);
+    // The environment map already carries the room's brightness; this only nudges extremes.
+    const targetEnv = THREE.MathUtils.clamp(0.55 + ambient.lum * 1.1, 0.5, 1.3);
     scene.environmentIntensity += (targetEnv - scene.environmentIntensity) * 0.1;
     key.intensity += (THREE.MathUtils.clamp(0.3 + ambient.lum * 4, 0.3, 2.4) - key.intensity) * 0.1;
     hemi.color.copy(ambient.color);
@@ -217,7 +243,7 @@ function run(tracker: Tracker) {
 
     if (showDebug && frame % 10 === 0) {
       debugEl.textContent = `fps ${fps.toFixed(0)}  track ${infMs.toFixed(1)}ms (${tracker.delegate})\n` +
-        `video ${vw}×${vh}  view ${cw}×${ch}\nlight ${ambient.lum.toFixed(2)}  scale ${S.x.toFixed(2)}\n` +
+        `video ${vw}×${vh}  view ${cw}×${ch}\nlight ${ambient.lum.toFixed(2)}  scale ${S.x.toFixed(2)}  mask ${maskSource}\n` +
         (checks.length ? `align err ${checks.map(c => Math.hypot(c.dx, c.dy).toFixed(1)).join(' ')} px` : '');
     }
     requestAnimationFrame(tick);
@@ -248,6 +274,7 @@ function run(tracker: Tracker) {
   };
   toggle('tHood', v => (showHood = v));
   toggle('tMask', v => (showMask = v));
+  toggle('tGlow', v => (glowTarget = v ? 1 : 0));
   toggle('tDebug', v => { showDebug = v; debugEl.hidden = !v; });
 
   requestAnimationFrame(tick);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import canon from './data/canonical.json';
 
 /**
@@ -226,12 +227,14 @@ export function buildMask(tex: { normal: THREE.Texture; rough: THREE.Texture; co
   geo.computeVertexNormals();
 
   const iron = new THREE.MeshStandardMaterial({
-    color: 0x80868b, metalness: 1, roughness: 1,
+    name: 'iron',
+    color: 0x9ca2a7, metalness: 1, roughness: 1,
     map: tex.color, roughnessMap: tex.rough, normalMap: tex.normal, normalScale: new THREE.Vector2(0.22, 0.22),
   });
   const group = new THREE.Group();
   group.name = 'mask';
   const plate = new THREE.Mesh(geo, iron);
+  plate.name = 'MaskPlate';
   group.add(plate);
 
   // --- Surface details placed by ray-casting onto the finished plate. ---
@@ -240,18 +243,18 @@ export function buildMask(tex: { normal: THREE.Texture; rough: THREE.Texture; co
   frontGeo.setIndex(F.flat());
   const surf = new Surface(frontGeo);
 
-  const slotMat = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.95, metalness: 0 });
-  const seamMat = new THREE.MeshStandardMaterial({ color: 0x1a1c1d, roughness: 0.7, metalness: 0.6 });
+  const slotMat = new THREE.MeshStandardMaterial({ name: 'slot', color: 0x050505, roughness: 0.95, metalness: 0 });
+  const seamMat = new THREE.MeshStandardMaterial({ name: 'seam', color: 0x1a1c1d, roughness: 0.7, metalness: 0.6 });
+  const named = (m: THREE.Mesh, n: string) => { m.name = n; return m; };
   // Mouth grille: stacked horizontal slots.
   const slots: [number, number][] = [[-3.55, 3.3], [-4.0, 3.9], [-4.45, 4.1], [-4.9, 3.9], [-5.35, 3.3]];
-  for (const [y, wdt] of slots) {
-    group.add(new THREE.Mesh(ribbon(surf, [[-wdt / 2, y], [0, y - 0.04], [wdt / 2, y]], 0.17, 0.015, 18), slotMat));
-  }
+  group.add(named(new THREE.Mesh(mergeGeometries(slots.map(([y, wdt]) =>
+    ribbon(surf, [[-wdt / 2, y], [0, y - 0.04], [wdt / 2, y]], 0.17, 0.015, 18))), slotMat), 'MouthGrille'));
   // Plate seams down each cheek, and across the brow line.
-  for (const s of [-1, 1]) {
-    group.add(new THREE.Mesh(ribbon(surf, [[s * 4.75, 1.4], [s * 4.9, -1.5], [s * 4.75, -4.5], [s * 4.2, -7.3]], 0.07, 0.02), seamMat));
-  }
-  group.add(new THREE.Mesh(ribbon(surf, [[-5.6, 5.2], [-2.5, 5.55], [0, 5.65], [2.5, 5.55], [5.6, 5.2]], 0.07, 0.02), seamMat));
+  group.add(named(new THREE.Mesh(mergeGeometries([
+    ...[-1, 1].map(s => ribbon(surf, [[s * 4.75, 1.4], [s * 4.9, -1.5], [s * 4.75, -4.5], [s * 4.2, -7.3]], 0.07, 0.02)),
+    ribbon(surf, [[-5.6, 5.2], [-2.5, 5.55], [0, 5.65], [2.5, 5.55], [5.6, 5.2]], 0.07, 0.02),
+  ]), seamMat), 'Seams'));
 
   // Rivets: domed heads beside the seams and along the brow band.
   const rivetSpots: [number, number][] = [];
@@ -260,16 +263,15 @@ export function buildMask(tex: { normal: THREE.Texture; rough: THREE.Texture; co
     rivetSpots.push([s * 4.9, -7.0], [s * 4.3, 6.2], [s * 2.2, 6.55]);
   }
   const rivetGeo = new THREE.SphereGeometry(0.2, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2).scale(1, 1, 0.75);
-  const rivets = new THREE.InstancedMesh(rivetGeo, iron, rivetSpots.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);
-  let count = 0;
+  const heads: THREE.BufferGeometry[] = [];
   for (const [x, y] of rivetSpots) {
     const s = surf.at(x, y);
     if (!s) continue;
     q.setFromUnitVectors(Z, s.n);
-    rivets.setMatrixAt(count++, m.compose(s.p.clone().addScaledVector(s.n, -0.03), q, new THREE.Vector3(1, 1, 1)));
+    heads.push(rivetGeo.clone().applyMatrix4(m.compose(s.p.clone().addScaledVector(s.n, -0.03), q, new THREE.Vector3(1, 1, 1))));
   }
-  rivets.count = count;
+  const rivets = named(new THREE.Mesh(mergeGeometries(heads), iron), 'Rivets');
   group.add(rivets);
 
   // Depth-only real-face stand-in, pushed slightly behind the skin surface.

@@ -27,6 +27,11 @@ Phones need HTTPS for the camera. Pushing to `main` deploys to GitHub Pages via 
 | `src/mask.ts` | Procedural iron mask built from MediaPipe's canonical face mesh, so it aligns with no fitting: eye slots, brow ridge, narrowed nose, flat mouth plate and grille, seams, rivets, thickness |
 | `src/hood.ts` | Placeholder hood with folds, rolled hem and dark interior. The drape blends toward a neck-pinned "body" transform so it doesn't swing rigidly with the head. Depth-only head and neck stand-ins |
 | `src/textures.ts` | Procedural hammered-iron and wool-weave textures |
+| `src/envmap.ts` | Reflections from the camera image: a blurred panorama of the frame plus the phone screen's glow, prefiltered (PMREM) and refreshed a few times a second |
+| `src/skin.ts` | Effects on the wearer's skin: eye-socket shading under the brow, a contact shadow under the jaw, optional green eye glow |
+| `src/costume.ts` | Loads artist-made parts from `public/costumes/<pack>/<part>.glb` (meshopt supported), falling back to the placeholders |
+| `art/` | Starter kit for the real mask: Blender setup and export scripts, the starter GLB, authoring guide ([art/README.md](art/README.md)) |
+| `scripts/check-glb.mjs` | `npm run check:glb <file>`: checks a model against the phone budget |
 | `public/` | Tracker model and WASM, bundled so no CDN is needed |
 
 Tap **Stats** for fps, tracking time and an alignment self-check (pixel error between the mask pose and detected landmarks).
@@ -34,8 +39,9 @@ Tap **Stats** for fps, tracking time and an alignment self-check (pixel error be
 ## Roadmap
 
 - [x] Phase 0: camera, tracking, smoothing, placeholder Doom mask and hood
-- [ ] Phase 1: artist-quality mask GLB authored on the canonical face, eye glow, contact shadows on skin
+- [x] Phase 1 (code): room reflections, skin shading, eye glow, GLB loading, art starter kit
+- [ ] Phase 1 (art): the real mask model, following [art/README.md](art/README.md)
 - [ ] Phase 2: hood cloth motion (spring bones), hair hiding with selfie segmentation
 - [ ] Phase 3: shoulders (pose tracking at ~15 fps): pauldrons, gorget, cloak collar
-- [ ] Phase 4: realism pass (grain matching, video-based reflections), photo and video capture, voice
+- [ ] Phase 4: realism pass (grain matching), photo and video capture, voice
 - [ ] Phase 5: device testing and adaptive quality
