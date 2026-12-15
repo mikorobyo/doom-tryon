@@ -21,6 +21,21 @@
     </div>
   </section>
 
+  <div id="shoot" hidden>
+    <button id="tVoice" type="button" aria-pressed="false" title="Doom voice in videos">Voice</button>
+    <button id="snap" type="button" aria-label="Take a photo"></button>
+    <button id="rec" type="button" aria-label="Record a video" aria-pressed="false"><span></span></button>
+  </div>
+  <p id="recTime" hidden>0:00</p>
+  <div id="flash"></div>
+  <section id="preview" hidden aria-label="Your capture">
+    <div class="media"></div>
+    <p id="prevMsg" role="status"></p>
+    <div class="actions">
+      <button id="pClose" type="button">Retake</button>
+      <button id="pSave" type="button">Save or share</button>
+    </div>
+  </section>
   <nav id="bar" hidden>
     <button id="tHood" type="button" aria-pressed="true">Hood</button>
     <button id="tMask" type="button" aria-pressed="true">Mask</button>

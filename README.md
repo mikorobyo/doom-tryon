@@ -24,6 +24,9 @@ Phones need HTTPS for the camera. Pushing to `main` deploys to GitHub Pages via 
 | `src/tracker.ts` | MediaPipe FaceLandmarker (GPU, CPU fallback) with the face transformation matrix enabled, plus the hair (0.8 MB) and person (0.25 MB) segmenters |
 | `src/torso.ts` | Shoulder tracking: MediaPipe pose (lite, loaded in the background) gives the two shoulder points, lifted to 3D at the neck's depth from the face tracker, with the front/back turn from the pose model's 3D. Smoothed, and blended to a neck-hung estimate whenever the shoulders aren't reliably visible |
 | `src/armor.ts` | The shoulder costume in that torso frame: capelet, thick cowl around the neck, segmented domed pauldrons, embossed medallions (star, emblem) joined by a chain, chainmail at the neck, and depth-only torso and arm stand-ins |
+| `src/composite.ts` | Renders the costume into its own multisampled HDR layer and composites it over the camera with camera matching: softness from the video's resolution, the room's colour cast, the camera's black level, and grain that grows in dim light |
+| `src/capture.ts` | Photo (full-resolution JPEG) and video (MediaRecorder; H.264 MP4 where available) of exactly what's on screen, mirrored like the live view; share sheet on phones, download elsewhere |
+| `src/voice.ts`, `src/voice.worklet.js` | Doom voice for recordings: pitch shifted down (audio worklet, ratio 0.76), chest boost, nasal cut, soft drive, a metallic mask-cavity comb and a small dark reverb. Not played live (it would feed back through the phone speaker) |
 | `src/hairfix.ts` | Hides hair poking out of the hood: segmentation on a shrunken frame, a mipmapped background-only fill (normalised convolution), and a camera shader that swaps hair for it above the shoulders. The hair mask is motion-compensated with the head pose, and the face itself is never painted over |
 | `src/main.ts` | Camera, cover-cropped video background, 3D camera matched to the tracker (63° vertical FOV + view offset), tracking loop, light estimation, UI |
 | `src/filter.ts` | One Euro filters for position, rotation and scale: smooth at rest, low lag in motion |
@@ -49,5 +52,5 @@ Tap **Stats** for fps, tracking time and an alignment self-check (pixel error be
 - [ ] Phase 1 (art): the real mask model, following [art/README.md](art/README.md)
 - [x] Phase 2: hood cloth motion (spring-driven drape), hair hiding (hair + person segmentation)
 - [x] Phase 3: shoulders (pose tracking): capelet, cowl, pauldrons, medallions and chain, neck mail
-- [ ] Phase 4: realism pass (grain matching), photo and video capture, voice
+- [x] Phase 4: camera matching (softness, colour, black level, grain), photo and video capture, Doom voice
 - [ ] Phase 5: device testing and adaptive quality

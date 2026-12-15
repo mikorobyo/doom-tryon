@@ -3,6 +3,9 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { createPose, createSegmenters, createTracker, type Tracker } from './tracker';
 import { TorsoTracker } from './torso';
 import { buildArmor, buildNeckMail } from './armor';
+import { Compositor } from './composite';
+import { Capture, saveOrShare, stamp } from './capture';
+import { DoomVoice } from './voice';
 import { HairFix } from './hairfix';
 import { OneEuro, OneEuroQuat, OneEuroVec3 } from './filter';
 import { buildFaceOccluder } from './mask';
@@ -22,6 +25,7 @@ const bar = $('bar'), debugEl = $('debug'), hint = $('hint');
 
 // MediaPipe's face-geometry pipeline assumes this vertical field of view for the input frame.
 const TRACKER_FOV = 63;
+const WHITE = new THREE.Color(1, 1, 1);
 // Neck pivot in canonical face space (cm): the drape rotates about this, not the nose.
 const NECK = new THREE.Vector3(0, -9.5, -4.5);
 
@@ -66,6 +70,7 @@ startBtn.addEventListener('click', async () => {
     intro.hidden = true;
     intro.style.display = 'none';
     bar.hidden = false;
+    $('shoot').hidden = false;
   } catch (e) {
     console.error(e);
     say((e as Error).message || String(e), true);
@@ -137,14 +142,20 @@ function run(tracker: Tracker) {
   let envEvery = 15;
 
   // --- Layout: match the 3D camera to the visible (cropped) part of the video. ---
+  const compositor = new Compositor();
+  const capture = new Capture(canvas);
   let vw = 0, vh = 0, cw = 0, ch = 0;
   const fullCam = new THREE.PerspectiveCamera(TRACKER_FOV, 1, 1, 10000); // whole video frame, no crop
   function layout() {
     vw = video.videoWidth; vh = video.videoHeight;
     cw = window.innerWidth; ch = window.innerHeight;
     renderer.setSize(cw, ch, false);
+    const db = renderer.getDrawingBufferSize(new THREE.Vector2());
+    compositor.setSize(db.x, db.y);
     const s = Math.max(cw / vw, ch / vh);
     const sw = cw / s, sh = ch / s, x0 = (vw - sw) / 2, y0 = (vh - sh) / 2;
+    // Softness to match: how many screen pixels one camera pixel covers.
+    compositor.match.blur = THREE.MathUtils.clamp(0.4 * (db.x / sw), 0.35, 1.6);
     hairFix.setCrop(x0 / vw, y0 / vh, sw / vw, sh / vh);
     camera.setViewOffset(vw, vh, x0, y0, sw, sh);
     camera.updateProjectionMatrix();
@@ -158,7 +169,7 @@ function run(tracker: Tracker) {
   const probe = document.createElement('canvas');
   probe.width = probe.height = 16;
   const pctx = probe.getContext('2d', { willReadFrequently: true })!;
-  const ambient = { lum: 0.4, color: new THREE.Color(1, 1, 1) };
+  const ambient = { lum: 0.4, color: new THREE.Color(1, 1, 1), black: 0.01 };
   const toLin = (c: number) => Math.pow(c / 255, 2.2);
   function sampleLight() {
     pctx.drawImage(video, 0, 0, 16, 16);
@@ -168,6 +179,11 @@ function run(tracker: Tracker) {
     const n = d.length / 4; r /= n; g /= n; b /= n;
     const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     ambient.lum += (lum - ambient.lum) * 0.3;
+    // Camera black level: the 5th-percentile luminance of the (blurred) frame.
+    const ls: number[] = [];
+    for (let i = 0; i < d.length; i += 4) ls.push(0.2126 * toLin(d[i]) + 0.7152 * toLin(d[i + 1]) + 0.0722 * toLin(d[i + 2]));
+    ls.sort((x, y) => x - y);
+    ambient.black += (ls[Math.floor(ls.length * 0.05)] - ambient.black) * 0.3;
     const m = Math.max(r, g, b, 1e-4);
     ambient.color.lerp(new THREE.Color(0.5 + 0.5 * r / m, 0.5 + 0.5 * g / m, 0.5 + 0.5 * b / m), 0.3);
   }
@@ -190,7 +206,7 @@ function run(tracker: Tracker) {
   const neckW = new THREE.Vector3();
 
   const checks: { i: number; dx: number; dy: number }[] = [];
-  (window as any).__doom = { checks, pose: () => ({ ready: torsoTracker.ready, conf: torsoTracker.confidence, ms: torsoTracker.ms, ...torsoTracker.debug }), hairEnabled: (v: boolean) => { hairEnabled = v; hairOn = v ? 1 : 0; }, hairDebug: (v: boolean) => (hairFix.bgMaterial.uniforms.uDebug.value = v ? 1 : 0), sway: () => hood.blend.uSway.value.map(v => +v.length().toFixed(2)), hair: () => ({ ready: hairFix.ready, ms: hairFix.segMs, on: hairOn }), setGlow: (v: number) => (glowTarget = glow = v), state: () => ({ maskSource, vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
+  (window as any).__doom = { checks, match: (on: boolean) => (compositor.match.on = on), pose: () => ({ ready: torsoTracker.ready, conf: torsoTracker.confidence, ms: torsoTracker.ms, ...torsoTracker.debug }), hairEnabled: (v: boolean) => { hairEnabled = v; hairOn = v ? 1 : 0; }, hairDebug: (v: boolean) => (hairFix.bgMaterial.uniforms.uDebug.value = v ? 1 : 0), sway: () => hood.blend.uSway.value.map(v => +v.length().toFixed(2)), hair: () => ({ ready: hairFix.ready, ms: hairFix.segMs, on: hairOn }), setGlow: (v: number) => (glowTarget = glow = v), state: () => ({ maskSource, vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
 
   function tick() {
     const now = performance.now();
@@ -275,10 +291,23 @@ function run(tracker: Tracker) {
     hemi.color.copy(ambient.color);
     hemi.intensity = THREE.MathUtils.clamp(0.15 + ambient.lum * 1.5, 0.15, 1.0);
 
+    // Camera matching for the costume layer (see composite.ts).
+    const m = compositor.match;
+    const mx = Math.max(ambient.color.r, ambient.color.g, ambient.color.b);
+    m.tint.setRGB(ambient.color.r / mx, ambient.color.g / mx, ambient.color.b / mx).lerp(WHITE, 0.6);
+    m.lift = THREE.MathUtils.clamp(ambient.black * 0.6, 0, 0.05);
+    m.grain = 0.012 + 0.032 * (1 - THREE.MathUtils.smoothstep(ambient.lum, 0.03, 0.35));
+
     renderer.clear();
     renderer.render(bgScene, bgCam);
     renderer.clearDepth();
-    renderer.render(scene, camera);
+    compositor.render(renderer, scene, camera, now / 1000);
+    capture.afterRender();
+    if (capture.recording) {
+      const t = (now - capture.startedAt) / 1000;
+      recTime.textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+      if (t >= MAX_REC_S) stopRecording();
+    }
 
     if (showDebug && frame % 10 === 0) {
       debugEl.textContent = `fps ${fps.toFixed(0)}  track ${infMs.toFixed(1)}ms (${tracker.delegate})\n` +
@@ -317,6 +346,81 @@ function run(tracker: Tracker) {
   toggle('tArmor', v => (showArmor = v));
   toggle('tGlow', v => (glowTarget = v ? 1 : 0));
   toggle('tDebug', v => { showDebug = v; debugEl.hidden = !v; });
+
+  // --- Photo, video, voice. ---
+  const MAX_REC_S = 30;
+  const recTime = $('recTime'), recBtn = $<HTMLButtonElement>('rec'), snapBtn = $<HTMLButtonElement>('snap');
+  const preview = $('preview'), media = preview.querySelector('.media') as HTMLElement, prevMsg = $('prevMsg');
+  const voice = new DoomVoice();
+  let voiceOn = false, last: { blob: Blob; name: string } | null = null, audioStream: MediaStream | null = null;
+  toggle('tVoice', v => (voiceOn = v));
+  if (!Capture.canRecord()) recBtn.hidden = true;
+
+  function show(blob: Blob, name: string, note = '') {
+    last = { blob, name };
+    const url = URL.createObjectURL(blob);
+    media.replaceChildren();
+    if (blob.type.startsWith('image')) {
+      const img = document.createElement('img');
+      img.src = url; img.alt = 'Your Doom photo';
+      media.append(img);
+    } else {
+      const v = document.createElement('video');
+      v.src = url; v.controls = true; v.playsInline = true; v.loop = true; v.autoplay = true;
+      media.append(v);
+    }
+    prevMsg.textContent = note;
+    preview.hidden = false;
+    (window as any).__doom.lastCapture = { type: blob.type, size: blob.size };
+  }
+  $('pClose').addEventListener('click', () => {
+    preview.hidden = true;
+    media.querySelectorAll('img,video').forEach(el => URL.revokeObjectURL((el as HTMLImageElement).src));
+    media.replaceChildren();
+  });
+  $('pSave').addEventListener('click', async () => {
+    if (!last) return;
+    const r = await saveOrShare(last.blob, last.name);
+    prevMsg.textContent = r === 'downloaded' ? 'Saved to your downloads.' : r === 'shared' ? 'Done.' : '';
+  });
+
+  snapBtn.addEventListener('click', async () => {
+    const flash = $('flash');
+    flash.classList.add('on');
+    requestAnimationFrame(() => requestAnimationFrame(() => flash.classList.remove('on')));
+    const blob = await capture.photo();
+    show(blob, `doom-${stamp()}.jpg`);
+  });
+
+  async function stopRecording() {
+    if (!capture.recording) return;
+    recBtn.setAttribute('aria-pressed', 'false');
+    recTime.hidden = true;
+    const blob = await capture.stop();
+    audioStream?.getTracks().forEach(t => t.stop());
+    voice.stop();
+    audioStream = null;
+    const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
+    show(blob, `doom-${stamp()}.${ext}`);
+  }
+  recBtn.addEventListener('click', async () => {
+    if (capture.recording) return stopRecording();
+    recBtn.disabled = true;
+    let note = '';
+    try {
+      audioStream = voiceOn ? await voice.start() : await voice.plainMic();
+    } catch (e) {
+      console.warn('No microphone; recording without sound', e);
+      audioStream = null;
+      note = 'Recorded without sound (microphone not available).';
+    }
+    capture.start(audioStream);
+    recBtn.disabled = false;
+    recBtn.setAttribute('aria-pressed', 'true');
+    recTime.textContent = '0:00';
+    recTime.hidden = false;
+    if (note) console.info(note);
+  });
 
   requestAnimationFrame(tick);
 }

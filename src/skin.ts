@@ -150,7 +150,10 @@ export function buildSkinEffects() {
         float a = (core + halo) * uS * pulse;
         gl_FragColor = vec4(mix(uC, vec3(1.), core * .5) * a, 1.);
       }`,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+    // Adds light without covering what's behind (alpha untouched), also in the composited layer.
+    transparent: true, depthWrite: false, toneMapped: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
   });
   const glow = new THREE.Group();
   glow.name = 'eye-glow';
