@@ -57,6 +57,13 @@ export class Compositor {
     this.quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat));
   }
 
+  /** Multisampling for the costume layer (0 = off). */
+  setSamples(n: number) {
+    if (this.rt.samples === n) return;
+    this.rt.samples = n;
+    this.rt.dispose(); // re-created with the new sample count on next use
+  }
+
   setSize(w: number, h: number) {
     this.rt.setSize(w, h);
     this.mat.uniforms.uTexel.value.set(1 / w, 1 / h);

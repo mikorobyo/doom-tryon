@@ -23,7 +23,7 @@ const key = new THREE.DirectionalLight(qs.get('green') ? 0x9dff7a : 0xffffff, 2.
 key.position.set(-20, 30, 40);
 scene.add(key, new THREE.HemisphereLight(0xffffff, 0x223322, 0.4));
 
-if (qs.get('face') !== '0') {
+if (qs.get('face') !== '0' && !qs.get('icon')) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(canon.positions, 3));
   g.setIndex(canon.faces);
@@ -53,6 +53,19 @@ if (full) {
   body.scale.set(17, 1, 10.5); body.position.set(0, -42, -6);
   scene.add(body);
 }
+// ?icon=N: a square app icon (hood + mask, front view) at N px.
+const iconSize = Number(qs.get('icon') || 0);
+if (iconSize) {
+  const weave = makeClothTextures().normal;
+  scene.add(buildHood(weave).group);
+  scene.background = new THREE.Color(0x0b0d0c);
+  renderer.setSize(iconSize, iconSize);
+  renderer.setScissorTest(false);
+  const cam = new THREE.PerspectiveCamera(30, 1, 1, 500);
+  cam.position.set(0, 1.2, 75);
+  cam.lookAt(0, 0.2, 0);
+  setTimeout(() => { renderer.render(scene, cam); (window as any).__ready = true; }, 300);
+}
 const views: [number, number][] = full ? [[0, 6], [40, 12], [90, 4]] : [[0, 0], [38, 8], [82, 4]];
 const target = full ? new THREE.Vector3(0, -12, 0) : new THREE.Vector3(0, -0.6, 1);
 function draw() {
@@ -67,4 +80,4 @@ function draw() {
   });
 }
 // Draw once the baked normal map has been applied.
-setTimeout(() => { draw(); (window as any).__ready = true; }, 300);
+if (!iconSize) setTimeout(() => { draw(); (window as any).__ready = true; }, 300);

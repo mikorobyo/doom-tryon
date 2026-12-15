@@ -16,6 +16,9 @@ import canon from './data/canonical.json';
 import { buildSkinEffects } from './skin';
 import { VideoEnvironment } from './envmap';
 import { loadCostumePart } from './costume';
+import { preloadCore } from './loader';
+import { QualityGovernor, type Tier } from './quality';
+import { buildReport, copyText, gpuName, logIssue } from './diagnostics';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('view');
@@ -30,6 +33,23 @@ const WHITE = new THREE.Color(1, 1, 1);
 const NECK = new THREE.Vector3(0, -9.5, -4.5);
 
 function say(text: string, err = false) { msg.textContent = text; msg.classList.toggle('err', err); }
+
+/** A blocking message with one action (camera lost, graphics reset, the device report). */
+function notice(text: string, button: string, action: () => void, report?: string) {
+  const el = $('notice'), ta = $<HTMLTextAreaElement>('noticeReport'), btn = $<HTMLButtonElement>('noticeBtn');
+  $('noticeText').textContent = text;
+  ta.hidden = !report;
+  if (report) ta.value = report;
+  btn.textContent = button;
+  btn.onclick = () => { el.hidden = true; action(); };
+  el.hidden = false;
+  if (report) { ta.focus(); ta.select(); } else btn.focus();
+}
+
+// Keep the engine and models on the phone after the first visit (see public/sw.js).
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker.register('./sw.js').catch(e => console.warn('Offline cache unavailable', e));
+}
 
 // Bake the mask's edge detail in the background while the camera and tracker load.
 const bake = startBake();
@@ -63,10 +83,13 @@ startBtn.addEventListener('click', async () => {
     video.srcObject = stream;
     await video.play();
     if (!video.videoWidth) await new Promise(r => video.addEventListener('loadedmetadata', r, { once: true }));
-    const tracker = await createTracker(s => say(s));
+    const t0 = performance.now();
+    const mb = (n: number) => (n / 1e6).toFixed(1);
+    const core = await preloadCore((done, total) => say(`Downloading ${mb(done)} of ${mb(total)} MB…`));
+    const tracker = await createTracker(s => say(s), core.faceModel);
     say('Forging the mask…');
     await new Promise(r => setTimeout(r, 30)); // let the message paint
-    run(tracker);
+    run(tracker, stream, (performance.now() - t0) / 1000);
     intro.hidden = true;
     intro.style.display = 'none';
     bar.hidden = false;
@@ -78,7 +101,7 @@ startBtn.addEventListener('click', async () => {
   }
 });
 
-function run(tracker: Tracker) {
+function run(tracker: Tracker, firstStream: MediaStream, loadSeconds: number) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -139,7 +162,15 @@ function run(tracker: Tracker) {
 
   // Reflections from the camera image, refreshed a few times a second.
   const venv = new VideoEnvironment(renderer, video);
-  let envEvery = 15;
+
+  // Automatic quality: what each tier changes is in quality.ts.
+  let tier: Tier;
+  const governor = new QualityGovernor(t => {
+    tier = t;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, t.pixelRatio));
+    compositor.setSamples(t.msaa);
+    layout();
+  });
 
   // --- Layout: match the 3D camera to the visible (cropped) part of the video. ---
   const compositor = new Compositor();
@@ -162,7 +193,7 @@ function run(tracker: Tracker) {
     fullCam.aspect = vw / vh;
     fullCam.updateProjectionMatrix();
   }
-  layout();
+  governor.start();
   window.addEventListener('resize', layout);
 
   // --- Light estimation from the camera image (cheap: 16×16 average). ---
@@ -206,7 +237,7 @@ function run(tracker: Tracker) {
   const neckW = new THREE.Vector3();
 
   const checks: { i: number; dx: number; dy: number }[] = [];
-  (window as any).__doom = { checks, match: (on: boolean) => (compositor.match.on = on), pose: () => ({ ready: torsoTracker.ready, conf: torsoTracker.confidence, ms: torsoTracker.ms, ...torsoTracker.debug }), hairEnabled: (v: boolean) => { hairEnabled = v; hairOn = v ? 1 : 0; }, hairDebug: (v: boolean) => (hairFix.bgMaterial.uniforms.uDebug.value = v ? 1 : 0), sway: () => hood.blend.uSway.value.map(v => +v.length().toFixed(2)), hair: () => ({ ready: hairFix.ready, ms: hairFix.segMs, on: hairOn }), setGlow: (v: number) => (glowTarget = glow = v), state: () => ({ maskSource, vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
+  (window as any).__doom = { checks, quality: () => ({ tier: tier.name, history: governor.history, pr: renderer.getPixelRatio() }), report: () => report(), match: (on: boolean) => (compositor.match.on = on), pose: () => ({ ready: torsoTracker.ready, conf: torsoTracker.confidence, ms: torsoTracker.ms, ...torsoTracker.debug }), hairEnabled: (v: boolean) => { hairEnabled = v; hairOn = v ? 1 : 0; }, hairDebug: (v: boolean) => (hairFix.bgMaterial.uniforms.uDebug.value = v ? 1 : 0), sway: () => hood.blend.uSway.value.map(v => +v.length().toFixed(2)), hair: () => ({ ready: hairFix.ready, ms: hairFix.segMs, on: hairOn }), setGlow: (v: number) => (glowTarget = glow = v), state: () => ({ maskSource, vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
 
   function tick() {
     const now = performance.now();
@@ -237,14 +268,10 @@ function run(tracker: Tracker) {
         if (frame % 30 === 0 && res.faceLandmarks?.[0]) alignmentCheck(res.faceLandmarks[0]);
       }
       if (frame % 12 === 0) sampleLight();
-      // Hair masks: one of the two segmenters every other frame (every 4th on slow phones).
-      if (showHood && head.visible && frame % (fps < 20 ? 4 : 2) === 0) hairFix.update(renderer, now);
-      // Shoulders: body tracking every 4th frame (8th on slow phones), at the neck's depth.
-      if (showArmor && head.visible && frame % (fps < 20 ? 8 : 4) === 1) torsoTracker.detect(now, fullCam, neckW.z);
-      if (frame % envEvery === 0) {
-        scene.environment = venv.update();
-        envEvery = fps < 22 ? 40 : 15; // back off on slow phones
-      }
+      // Hair masks (the two segmenters alternate), body tracking and reflections, at the tier's rates.
+      if (showHood && head.visible && tier.hairEvery && frame % tier.hairEvery === 0) hairFix.update(renderer, now);
+      if (showArmor && head.visible && frame % tier.poseEvery === 1) torsoTracker.detect(now, fullCam, neckW.z);
+      if (tier.envEvery && frame % tier.envEvery === 0) scene.environment = venv.update();
     }
 
     const visible = haveTarget && now - lastSeen < 350;
@@ -274,7 +301,7 @@ function run(tracker: Tracker) {
       // Shoulder line: hair below it (long hair over the chest) is left alone.
       shoulder.set(0, -15, -4.5).applyMatrix4(B).project(fullCam);
     }
-    hairOn += ((visible && showHood && hairEnabled && hairFix.ready ? 1 : 0) - hairOn) * Math.min(1, dt * 5);
+    hairOn += ((visible && showHood && hairEnabled && hairFix.ready && tier.hairEvery ? 1 : 0) - hairOn) * Math.min(1, dt * 5);
     hairFix.setActive(hairOn, (shoulder.y + 1) / 2);
     mask.group.visible = showMask;
     skin.group.visible = showMask;
@@ -309,10 +336,11 @@ function run(tracker: Tracker) {
       if (t >= MAX_REC_S) stopRecording();
     }
 
+    governor.frame(now);
     if (showDebug && frame % 10 === 0) {
-      debugEl.textContent = `fps ${fps.toFixed(0)}  track ${infMs.toFixed(1)}ms (${tracker.delegate})\n` +
+      debugEl.textContent = `fps ${fps.toFixed(0)}  quality ${tier.name}${governor.fixed ? ' (fixed)' : ''}  track ${infMs.toFixed(1)}ms (${tracker.delegate})\n` +
         `video ${vw}×${vh}  view ${cw}×${ch}\nlight ${ambient.lum.toFixed(2)}  scale ${S.x.toFixed(2)}  mask ${maskSource}\n` +
-        `hair ${hairFix.ready ? hairFix.segMs.toFixed(1) + 'ms' : 'loading'}  pose ${torsoTracker.ready ? torsoTracker.ms.toFixed(1) + 'ms ' + Math.round(torsoTracker.confidence * 100) + '%' : 'loading'}\n` +
+        `hair ${!tier.hairEvery ? 'off (quality)' : hairFix.ready ? hairFix.segMs.toFixed(1) + 'ms' : 'loading'}  pose ${torsoTracker.ready ? torsoTracker.ms.toFixed(1) + 'ms ' + Math.round(torsoTracker.confidence * 100) + '%' : 'loading'}\n` +
         (checks.length ? `align err ${checks.map(c => Math.hypot(c.dx, c.dy).toFixed(1)).join(' ')} px` : '');
     }
     requestAnimationFrame(tick);
@@ -345,7 +373,53 @@ function run(tracker: Tracker) {
   toggle('tMask', v => (showMask = v));
   toggle('tArmor', v => (showArmor = v));
   toggle('tGlow', v => (glowTarget = v ? 1 : 0));
-  toggle('tDebug', v => { showDebug = v; debugEl.hidden = !v; });
+  toggle('tDebug', v => { showDebug = v; debugEl.hidden = !v; $('report').hidden = !v; });
+
+  // --- Device report (Stats → Copy report): what's needed to tune for a phone. ---
+  const gpu = gpuName(renderer.getContext());
+  const report = () => buildReport({
+    gpu, delegate: tracker.delegate, tier: `${tier.name}${governor.fixed ? ' (fixed)' : ''}`, fpsHistory: governor.history,
+    video: `${vw}×${vh}`, view: `${cw}×${ch} @${renderer.getPixelRatio()}x`, trackMs: infMs,
+    hairMs: hairFix.ready && tier.hairEvery ? hairFix.segMs : null, poseMs: torsoTracker.ready ? torsoTracker.ms : null,
+    poseConfidence: torsoTracker.confidence, loadSeconds, recorderType: Capture.recorderType(),
+    extra: { mask: maskSource, offlineCache: !!navigator.serviceWorker?.controller },
+  });
+  $('report').addEventListener('click', async () => {
+    const text = report();
+    if (await copyText(text)) notice('Report copied. Paste it into the chat.', 'OK', () => {});
+    else notice('Select all and copy this report, then paste it into the chat.', 'Close', () => {}, text);
+  });
+
+  // --- Staying alive on phones: background, camera loss, graphics reset. ---
+  let stream = firstStream;
+  const watchCamera = (s: MediaStream) => s.getVideoTracks().forEach(t => t.addEventListener('ended', () => {
+    logIssue('camera track ended');
+    if (capture.recording) stopRecording();
+    notice('The camera stopped. Another app may be using it.', 'Restart camera', restartCamera);
+  }));
+  async function restartCamera() {
+    try {
+      stream.getTracks().forEach(t => t.stop());
+      stream = await openCamera();
+      video.srcObject = stream;
+      await video.play();
+      watchCamera(stream);
+    } catch (e) {
+      notice((e as Error).message || 'The camera could not be restarted.', 'Try again', restartCamera);
+    }
+  }
+  watchCamera(stream);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (capture.recording) stopRecording(); return; }
+    // iOS pauses the camera video when the app is in the background.
+    if (video.paused) video.play().catch(() => {});
+    if (stream.getVideoTracks().every(t => t.readyState === 'ended')) restartCamera();
+  });
+  canvas.addEventListener('webglcontextlost', e => {
+    e.preventDefault();
+    logIssue('webgl context lost');
+    notice('Your phone reset the graphics (usually low memory). Reload to put the mask back on.', 'Reload', () => location.reload());
+  });
 
   // --- Photo, video, voice. ---
   const MAX_REC_S = 30;
@@ -405,6 +479,7 @@ function run(tracker: Tracker) {
   }
   recBtn.addEventListener('click', async () => {
     if (capture.recording) return stopRecording();
+    if (voiceOn) voice.prime(); // iOS: audio must start inside the tap, before any await
     recBtn.disabled = true;
     let note = '';
     try {

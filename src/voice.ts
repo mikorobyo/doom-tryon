@@ -11,12 +11,22 @@ export class DoomVoice {
   private mic: MediaStream | null = null;
   stream: MediaStream | null = null;
 
+  /**
+   * Call synchronously inside the tap, before anything awaits: iOS only lets audio start
+   * directly in a user gesture.
+   */
+  prime() {
+    if (!this.ctx) this.ctx = new AudioContext();
+    void this.ctx.resume();
+  }
+
   async start(): Promise<MediaStream> {
     if (this.stream) return this.stream;
+    this.prime();
+    const ctx = this.ctx!;
     this.mic = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
-    const ctx = (this.ctx = new AudioContext());
     await ctx.resume();
     const src = ctx.createMediaStreamSource(this.mic);
     const out = ctx.createMediaStreamDestination();

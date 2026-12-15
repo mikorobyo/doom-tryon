@@ -17,6 +17,14 @@ npm run build      # static site in dist/
 Phones need HTTPS for the camera. Pushing to `main` deploys to GitHub Pages via `.github/workflows/pages.yml`
 (repo Settings → Pages → Source: GitHub Actions).
 
+## Testing on a phone
+
+1. Open the site and tap **Put on the mask**. The first visit downloads about 13 MB with progress shown; later visits start from the phone's cache.
+2. Tap **Stats**, use it for a minute, then tap **Copy report** and paste the report into the chat. It has the phone, browser, GPU, frame rates, tracking times and any errors. No images or audio.
+3. Quality adjusts itself. To pin it for a test, add `?q=0` (high) to `?q=3` (lowest) to the address.
+
+Add it to the home screen (Share → Add to Home Screen on iPhone, the install prompt on Android) for a full-screen app.
+
 ## How it works
 
 | File | Role |
@@ -27,6 +35,10 @@ Phones need HTTPS for the camera. Pushing to `main` deploys to GitHub Pages via 
 | `src/composite.ts` | Renders the costume into its own multisampled HDR layer and composites it over the camera with camera matching: softness from the video's resolution, the room's colour cast, the camera's black level, and grain that grows in dim light |
 | `src/capture.ts` | Photo (full-resolution JPEG) and video (MediaRecorder; H.264 MP4 where available) of exactly what's on screen, mirrored like the live view; share sheet on phones, download elsewhere |
 | `src/voice.ts`, `src/voice.worklet.js` | Doom voice for recordings: pitch shifted down (audio worklet, ratio 0.76), chest boost, nasal cut, soft drive, a metallic mask-cavity comb and a small dark reverb. Not played live (it would feed back through the phone speaker) |
+| `src/quality.ts` | Automatic quality: four tiers (pixel ratio, MSAA, reflection, hair and pose rates). Steps down within seconds when the frame rate drops below 24 (e.g. a hot phone), back up after 8 s above 50, with hold-offs so it doesn't see-saw. `?q=0..3` pins a tier |
+| `src/loader.ts` | Downloads the engine and face model with byte progress for the start screen |
+| `src/diagnostics.ts` | Error capture and the device report (Stats → Copy report) |
+| `public/sw.js`, `public/manifest.webmanifest` | Offline cache for the engine, models and app files; installable app with icons rendered from the mask |
 | `src/hairfix.ts` | Hides hair poking out of the hood: segmentation on a shrunken frame, a mipmapped background-only fill (normalised convolution), and a camera shader that swaps hair for it above the shoulders. The hair mask is motion-compensated with the head pose, and the face itself is never painted over |
 | `src/main.ts` | Camera, cover-cropped video background, 3D camera matched to the tracker (63° vertical FOV + view offset), tracking loop, light estimation, UI |
 | `src/filter.ts` | One Euro filters for position, rotation and scale: smooth at rest, low lag in motion |
@@ -53,4 +65,5 @@ Tap **Stats** for fps, tracking time and an alignment self-check (pixel error be
 - [x] Phase 2: hood cloth motion (spring-driven drape), hair hiding (hair + person segmentation)
 - [x] Phase 3: shoulders (pose tracking): capelet, cowl, pauldrons, medallions and chain, neck mail
 - [x] Phase 4: camera matching (softness, colour, black level, grain), photo and video capture, Doom voice
-- [ ] Phase 5: device testing and adaptive quality
+- [x] Phase 5 (code): automatic quality, device report, download progress, offline cache and install, recovery from camera loss, backgrounding and graphics resets, small-screen layout
+- [ ] Phase 5 (devices): tune with reports from real phones

@@ -21,11 +21,11 @@ async function withFallback<T>(make: (d: 'GPU' | 'CPU') => Promise<T>): Promise<
 }
 
 /** Loads the face tracker from files bundled with the app (no CDN needed at runtime). */
-export async function createTracker(onStatus: (s: string) => void): Promise<Tracker> {
-  onStatus('Loading face tracker…');
+export async function createTracker(onStatus: (s: string) => void, faceModel?: Uint8Array): Promise<Tracker> {
+  onStatus('Starting the face tracker…');
   const fileset = await FilesetResolver.forVisionTasks(base() + 'wasm');
   const { task, delegate } = await withFallback(d => FaceLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: base() + 'models/face_landmarker.task', delegate: d },
+    baseOptions: faceModel ? { modelAssetBuffer: faceModel, delegate: d } : { modelAssetPath: base() + 'models/face_landmarker.task', delegate: d },
     runningMode: 'VIDEO',
     numFaces: 1,
     outputFacialTransformationMatrixes: true,

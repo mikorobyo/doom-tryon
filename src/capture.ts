@@ -21,6 +21,11 @@ export class Capture {
 
   constructor(private gl: HTMLCanvasElement) {}
 
+  /** The format videos will be saved in on this browser ('' if it can't record). */
+  static recorderType() {
+    return typeof MediaRecorder === 'undefined' ? '' : VIDEO_TYPES.find(t => MediaRecorder.isTypeSupported(t)) ?? '';
+  }
+
   static canRecord() {
     return typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement.prototype.captureStream === 'function';
   }

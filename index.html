@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#0b0d0c" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>Doom try-on</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/icon-180.png" />
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
@@ -44,6 +46,14 @@
     <button id="tDebug" type="button" aria-pressed="false">Stats</button>
   </nav>
   <pre id="debug" hidden></pre>
+  <button id="report" type="button" hidden>Copy report</button>
+  <section id="notice" hidden role="alertdialog" aria-labelledby="noticeText">
+    <div class="card">
+      <p id="noticeText"></p>
+      <textarea id="noticeReport" readonly hidden aria-label="Device report"></textarea>
+      <button id="noticeBtn" type="button">OK</button>
+    </div>
+  </section>
   <p id="hint" hidden>Show your face to the camera</p>
 
   <script type="module" src="./src/main.ts"></script>
