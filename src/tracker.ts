@@ -1,34 +1,54 @@
-import { FaceLandmarker, FilesetResolver, type FaceLandmarkerResult } from '@mediapipe/tasks-vision';
+import { FaceLandmarker, FilesetResolver, ImageSegmenter, type FaceLandmarkerResult } from '@mediapipe/tasks-vision';
+
+type Fileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
 
 export interface Tracker {
   landmarker: FaceLandmarker;
   delegate: 'GPU' | 'CPU';
+  fileset: Fileset;
+}
+
+const base = () => new URL('./', document.baseURI).href;
+
+/** Tries the GPU first, then the CPU (older phones, blocked WebGL). */
+async function withFallback<T>(make: (d: 'GPU' | 'CPU') => Promise<T>): Promise<{ task: T; delegate: 'GPU' | 'CPU' }> {
+  try {
+    return { task: await make('GPU'), delegate: 'GPU' };
+  } catch (e) {
+    console.warn('GPU delegate failed, falling back to CPU', e);
+    return { task: await make('CPU'), delegate: 'CPU' };
+  }
 }
 
 /** Loads the face tracker from files bundled with the app (no CDN needed at runtime). */
 export async function createTracker(onStatus: (s: string) => void): Promise<Tracker> {
-  const base = new URL('./', document.baseURI).href;
   onStatus('Loading face tracker…');
-  const fileset = await FilesetResolver.forVisionTasks(base + 'wasm');
-  const opts = (delegate: 'GPU' | 'CPU') => ({
-    baseOptions: { modelAssetPath: base + 'models/face_landmarker.task', delegate },
-    runningMode: 'VIDEO' as const,
+  const fileset = await FilesetResolver.forVisionTasks(base() + 'wasm');
+  const { task, delegate } = await withFallback(d => FaceLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: base() + 'models/face_landmarker.task', delegate: d },
+    runningMode: 'VIDEO',
     numFaces: 1,
     outputFacialTransformationMatrixes: true,
     outputFaceBlendshapes: false,
     minFaceDetectionConfidence: 0.5,
     minFacePresenceConfidence: 0.5,
     minTrackingConfidence: 0.5,
-  });
-  try {
-    const landmarker = await FaceLandmarker.createFromOptions(fileset, opts('GPU'));
-    return { landmarker, delegate: 'GPU' };
-  } catch (e) {
-    console.warn('GPU delegate failed, falling back to CPU', e);
-    onStatus('Loading face tracker (compatibility mode)…');
-    const landmarker = await FaceLandmarker.createFromOptions(fileset, opts('CPU'));
-    return { landmarker, delegate: 'CPU' };
-  }
+  }));
+  return { landmarker: task, delegate, fileset };
+}
+
+export interface Segmenters { hair: ImageSegmenter; person: ImageSegmenter }
+
+/** Hair (0.8 MB) and person/background (0.25 MB) segmenters, for hiding hair outside the hood. */
+export async function createSegmenters(fileset: Fileset): Promise<Segmenters> {
+  const make = (file: string) => withFallback(d => ImageSegmenter.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: base() + 'models/' + file, delegate: d },
+    runningMode: 'VIDEO',
+    outputConfidenceMasks: true,
+    outputCategoryMask: false,
+  }));
+  const [hair, person] = await Promise.all([make('hair_segmenter.tflite'), make('selfie_segmenter.tflite')]);
+  return { hair: hair.task, person: person.task };
 }
 
 export type { FaceLandmarkerResult };

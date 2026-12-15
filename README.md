@@ -21,12 +21,13 @@ Phones need HTTPS for the camera. Pushing to `main` deploys to GitHub Pages via 
 
 | File | Role |
 |---|---|
-| `src/tracker.ts` | MediaPipe FaceLandmarker (GPU, CPU fallback) with the face transformation matrix enabled |
+| `src/tracker.ts` | MediaPipe FaceLandmarker (GPU, CPU fallback) with the face transformation matrix enabled, plus the hair (0.8 MB) and person (0.25 MB) segmenters |
+| `src/hairfix.ts` | Hides hair poking out of the hood: segmentation on a shrunken frame, a mipmapped background-only fill (normalised convolution), and a camera shader that swaps hair for it above the shoulders. The hair mask is motion-compensated with the head pose, and the face itself is never painted over |
 | `src/main.ts` | Camera, cover-cropped video background, 3D camera matched to the tracker (63° vertical FOV + view offset), tracking loop, light estimation, UI |
 | `src/filter.ts` | One Euro filters for position, rotation and scale: smooth at rest, low lag in motion |
 | `src/doomMask.ts` | The Doom mask: a hard-surface design (planes and creases) in the tracker's canonical face space, so it aligns with no fitting. Brow band, forehead V, tilted eye slots, faceted nose, muzzle, grille, frown creases, squared chin, riveted plates. It never comes within 3.5 mm of the wearer's face. Crisp edges come from a normal map baked from the exact design (`src/bake.worker.ts`) |
 | `src/mask.ts` | Face helpers: eye landmark rings and the depth-only face stand-in |
-| `src/hood.ts` | Placeholder hood with folds, rolled hem and dark interior. The drape blends toward a neck-pinned "body" transform so it doesn't swing rigidly with the head. Depth-only head and neck stand-ins |
+| `src/hood.ts` | Hood with folds, rolled hem and dark interior. The drape blends toward a neck-pinned "body" transform, and `ClothSway` (8 damped springs around the drape) adds lag, swing and settle. Depth-only head and neck stand-ins |
 | `src/textures.ts` | Procedural hammered-iron and wool-weave textures |
 | `src/envmap.ts` | Reflections from the camera image: a blurred panorama of the frame plus the phone screen's glow, prefiltered (PMREM) and refreshed a few times a second |
 | `src/skin.ts` | Effects on the wearer's skin: eye-socket shading under the brow, a contact shadow under the jaw, optional green eye glow |
@@ -44,7 +45,7 @@ Tap **Stats** for fps, tracking time and an alignment self-check (pixel error be
 - [x] Phase 0: camera, tracking, smoothing, placeholder Doom mask and hood
 - [x] Phase 1 (code): room reflections, skin shading, eye glow, GLB loading, art starter kit
 - [ ] Phase 1 (art): the real mask model, following [art/README.md](art/README.md)
-- [ ] Phase 2: hood cloth motion (spring bones), hair hiding with selfie segmentation
+- [x] Phase 2: hood cloth motion (spring-driven drape), hair hiding (hair + person segmentation)
 - [ ] Phase 3: shoulders (pose tracking at ~15 fps): pauldrons, gorget, cloak collar
 - [ ] Phase 4: realism pass (grain matching), photo and video capture, voice
 - [ ] Phase 5: device testing and adaptive quality

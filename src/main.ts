@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { createTracker, type Tracker } from './tracker';
+import { createSegmenters, createTracker, type Tracker } from './tracker';
+import { HairFix } from './hairfix';
 import { OneEuro, OneEuroQuat, OneEuroVec3 } from './filter';
 import { buildFaceOccluder } from './mask';
 import { buildDoomMask, startBake } from './doomMask';
@@ -83,8 +84,10 @@ function run(tracker: Tracker) {
   videoTex.colorSpace = THREE.SRGBColorSpace;
   const bgScene = new THREE.Scene();
   const bgCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  bgScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2),
-    new THREE.MeshBasicMaterial({ map: videoTex, toneMapped: false, depthTest: false, depthWrite: false })));
+  // The camera shader also paints over hair that pokes out of the hood (see hairfix.ts).
+  const hairFix = new HairFix(video, videoTex);
+  bgScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), hairFix.bgMaterial));
+  createSegmenters(tracker.fileset).then(s => hairFix.attach(s)).catch(e => console.warn('Hair segmentation unavailable', e));
 
   // --- 3D scene in the tracker's camera space (cm, camera at origin looking down -z). ---
   const scene = new THREE.Scene();
@@ -125,16 +128,18 @@ function run(tracker: Tracker) {
 
   // --- Layout: match the 3D camera to the visible (cropped) part of the video. ---
   let vw = 0, vh = 0, cw = 0, ch = 0;
+  const fullCam = new THREE.PerspectiveCamera(TRACKER_FOV, 1, 1, 10000); // whole video frame, no crop
   function layout() {
     vw = video.videoWidth; vh = video.videoHeight;
     cw = window.innerWidth; ch = window.innerHeight;
     renderer.setSize(cw, ch, false);
     const s = Math.max(cw / vw, ch / vh);
     const sw = cw / s, sh = ch / s, x0 = (vw - sw) / 2, y0 = (vh - sh) / 2;
-    videoTex.repeat.set(sw / vw, sh / vh);
-    videoTex.offset.set(x0 / vw, y0 / vh);
+    hairFix.setCrop(x0 / vw, y0 / vh, sw / vw, sh / vh);
     camera.setViewOffset(vw, vh, x0, y0, sw, sh);
     camera.updateProjectionMatrix();
+    fullCam.aspect = vw / vh;
+    fullCam.updateProjectionMatrix();
   }
   layout();
   window.addEventListener('resize', layout);
@@ -166,13 +171,15 @@ function run(tracker: Tracker) {
   let haveTarget = false, lastSeen = -1e9, lost = true;
   let lastVideoTime = -1, lastTs = 0, frame = 0, prev = performance.now();
   let infMs = 0, fps = 0;
-  let showHood = true, showMask = true, showDebug = false, glowTarget = 0, glow = 0;
+  let showHood = true, showMask = true, showDebug = false, glowTarget = 0, glow = 0, hairOn = 0, hairEnabled = true;
+  const shoulder = new THREE.Vector3(), hp = new THREE.Vector3();
+  const toUv = (v: THREE.Vector3) => new THREE.Vector2((v.x + 1) / 2, (v.y + 1) / 2);
 
   const B = new THREE.Matrix4(), tmp = new THREE.Matrix4(), bq = new THREE.Quaternion(), ID = new THREE.Quaternion();
   const neckW = new THREE.Vector3();
 
   const checks: { i: number; dx: number; dy: number }[] = [];
-  (window as any).__doom = { checks, setGlow: (v: number) => (glowTarget = glow = v), state: () => ({ maskSource, vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
+  (window as any).__doom = { checks, hairEnabled: (v: boolean) => { hairEnabled = v; hairOn = v ? 1 : 0; }, hairDebug: (v: boolean) => (hairFix.bgMaterial.uniforms.uDebug.value = v ? 1 : 0), sway: () => hood.blend.uSway.value.map(v => +v.length().toFixed(2)), hair: () => ({ ready: hairFix.ready, ms: hairFix.segMs, on: hairOn }), setGlow: (v: number) => (glowTarget = glow = v), state: () => ({ maskSource, vw, vh, cw, ch, infMs, fps, delegate: tracker.delegate, visible: head.visible }) };
 
   function tick() {
     const now = performance.now();
@@ -193,12 +200,18 @@ function run(tracker: Tracker) {
       if (mat) {
         M.fromArray(mat.data);
         M.decompose(tp, tq, ts);
+        // Raw (unsmoothed) head anchors for the hair mask's motion compensation.
+        hairFix.setHead(toUv(hp.set(0, 2, -4).applyMatrix4(M).project(fullCam)), toUv(hp.set(6, 2, -4).applyMatrix4(M).project(fullCam)));
+        const fc = toUv(hp.set(0, -1, 4).applyMatrix4(M).project(fullCam));
+        hairFix.setFace(fc, toUv(hp.set(6.8, -1, 2).applyMatrix4(M).project(fullCam)), toUv(hp.set(0, 8, 4).applyMatrix4(M).project(fullCam)));
         haveTarget = true;
         lastSeen = now;
-        if (lost) { posF.reset(); rotF.reset(); scaleF.reset(); lost = false; }
+        if (lost) { posF.reset(); rotF.reset(); scaleF.reset(); hood.sway.reset(); lost = false; }
         if (frame % 30 === 0 && res.faceLandmarks?.[0]) alignmentCheck(res.faceLandmarks[0]);
       }
       if (frame % 12 === 0) sampleLight();
+      // Hair masks: one of the two segmenters every other frame (every 4th on slow phones).
+      if (showHood && head.visible && frame % (fps < 20 ? 4 : 2) === 0) hairFix.update(renderer, now);
       if (frame % envEvery === 0) {
         scene.environment = venv.update();
         envEvery = fps < 22 ? 40 : 15; // back off on slow phones
@@ -224,7 +237,12 @@ function run(tracker: Tracker) {
       body.matrix.copy(B);
       body.matrixWorldNeedsUpdate = true;
       hood.blend.uBodyRel.value.copy(head.matrix).invert().multiply(B);
+      hood.sway.step(head.matrix, B, dt);
+      // Shoulder line: hair below it (long hair over the chest) is left alone.
+      shoulder.set(0, -15, -4.5).applyMatrix4(B).project(fullCam);
     }
+    hairOn += ((visible && showHood && hairEnabled && hairFix.ready ? 1 : 0) - hairOn) * Math.min(1, dt * 5);
+    hairFix.setActive(hairOn, (shoulder.y + 1) / 2);
     mask.group.visible = showMask;
     skin.group.visible = showMask;
     glow += (glowTarget - glow) * Math.min(1, dt * 4);
@@ -248,6 +266,7 @@ function run(tracker: Tracker) {
     if (showDebug && frame % 10 === 0) {
       debugEl.textContent = `fps ${fps.toFixed(0)}  track ${infMs.toFixed(1)}ms (${tracker.delegate})\n` +
         `video ${vw}×${vh}  view ${cw}×${ch}\nlight ${ambient.lum.toFixed(2)}  scale ${S.x.toFixed(2)}  mask ${maskSource}\n` +
+        `hair ${hairFix.ready ? hairFix.segMs.toFixed(1) + 'ms' : 'loading'}\n` +
         (checks.length ? `align err ${checks.map(c => Math.hypot(c.dx, c.dy).toFixed(1)).join(' ')} px` : '');
     }
     requestAnimationFrame(tick);
